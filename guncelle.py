@@ -1,100 +1,65 @@
-import csv
-import io
-import json
-import os
-import urllib.request
-from datetime import datetime, timezone
-
-URLS = [
-    "https://raw.githubusercontent.com/oladeeayo/open-matchday/master/data/ENG_1_premier-league/results_2627.csv",
-    "https://www.football-data.co.uk/mmz4281/2627/E0.csv",
-]
-
-def pick(row, *keys):
-    lower_map = {(k or "").strip().lower(): (v or "").strip() for k, v in row.items() if k is not None}
-    for key in keys:
-        val = lower_map.get(key.lower(), "")
-        if val != "":
-            return val
-    return ""
-
-matches = []
-used_url = None
-
-for url in URLS:
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            raw = resp.read().decode("utf-8-sig", errors="replace")
-        if "<html" in raw[:200].lower():
-            continue
-        reader = csv.DictReader(io.StringIO(raw))
-        temp = []
-        for idx, row in enumerate(reader, start=1):
-            home = pick(row, "hometeam", "home", "home_team", "team1")
-            away = pick(row, "awayteam", "away", "away_team", "team2")
-            if not home or not away:
-                continue
-            hc = pick(row, "hc", "homecorners", "home_corners")
-            ac = pick(row, "ac", "awaycorners", "away_corners")
-            hy = pick(row, "hy", "homeyellow", "home_yellow")
-            ay = pick(row, "ay", "awayyellow", "away_yellow")
-            hr = pick(row, "hr", "homered", "home_red")
-            ar = pick(row, "ar", "awayred", "away_red")
-            # Henüz oynanmamış satırları dışarıda bırak (en azından skor veya korner/kart olmalı)
-            fthg = pick(row, "fthg", "hg", "home_goals")
-            ftag = pick(row, "ftag", "ag", "away_goals")
-            if not any([fthg, ftag, hc, ac, hy, ay]):
-                continue
-            temp.append({
-                "id": idx,
-                "date": pick(row, "date", "matchdate"),
-                "home": home,
-                "away": away,
-                "score": f"{fthg}-{ftag}" if (fthg != "" or ftag != "") else "-",
-                "home_corners": hc,
-                "away_corners": ac,
-                "home_yellow": hy,
-                "away_yellow": ay,
-                "home_red": hr,
-                "away_red": ar,
-            })
-        if temp:
-            matches = temp
-            used_url = url
-            break
-    except Exception:
-        continue
-
-upcoming = []
-api_key = os.environ.get("FD_API_KEY", "").strip()
-if api_key:
-    try:
-        req = urllib.request.Request(
-            "https://api.football-data.org/v4/competitions/PL/matches?status=SCHEDULED",
-            headers={"X-Auth-Token": api_key},
-        )
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-        for m in data.get("matches", []):
-            upcoming.append({
-                "matchday": m.get("matchday"),
-                "utcDate": m.get("utcDate"),
-                "home": (m.get("homeTeam") or {}).get("name", ""),
-                "away": (m.get("awayTeam") or {}).get("name", ""),
-            })
-    except Exception:
-        pass
-
-output = {
-    "updated_at_utc": datetime.now(timezone.utc).isoformat(),
-    "season": "2026-2027",
-    "source_url": used_url,
-    "played_matches_count": len(matches),
-    "total_matches": len(matches),
-    "matches": matches,
-    "upcoming_fixtures": upcoming,
-}
-
-with open("stats.json", "w", encoding="utf-8") as f:
-    json.dump(output, f, ensure_ascii=False, indent=2)
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Premier Lig İstatistik</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 980px; margin: 2rem auto; padding: 0 1rem; }
+    .filtreler { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0; }
+    input, select { padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 6px; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { border-bottom: 1px solid #e2e8f0; padding: 8px; text-align: left; font-size: 14px; }
+    th { background: #f8fafc; }
+  </style>
+</head>
+<body>
+  <h1>Premier Lig — Sezonun Tüm Oynanan Maçları</h1>
+  <p id="meta">Yükleniyor...</p>
+  <div class="filtreler">
+    <input id="arama" type="text" placeholder="Takım ara..." />
+    <select id="takim"><option value="">Tüm Takımlar</option></select>
+    <select id="siralama">
+      <option value="desc">En Yeni → En Eski</option>
+      <option value="asc">Sezon Başı → Son</option>
+    </select>
+    <select id="ozel">
+      <option value="all">Tüm Maçlar</option>
+      <option value="cards">4+ Kart Puanı</option>
+      <option value="corners">10+ Korner</option>
+    </select>
+  </div>
+  <table>
+    <thead>
+      <tr><th>#</th><th>Tarih</th><th>Ev Sahibi</th><th>Skor</th><th>Deplasman</th><th>Korner</th><th>Sarı</th><th>Kırmızı</th></tr>
+    </thead>
+    <tbody id="tablo"></tbody>
+  </table>
+  <script>
+    let maclar = [];
+    const n = v => Number.isFinite(parseFloat(v)) ? parseFloat(v) : 0;
+    function ciz() {
+      const q = arama.value.toLowerCase().trim(), t = takim.value, o = ozel.value;
+      let liste = maclar.filter(m => {
+        const h = m.home || "", a = m.away || "";
+        if (q && !h.toLowerCase().includes(q) && !a.toLowerCase().includes(q)) return false;
+        if (t && h !== t && a !== t) return false;
+        if (o === "cards" && (n(m.home_yellow)+n(m.away_yellow)+(n(m.home_red)+n(m.away_red))*2) < 4) return false;
+        if (o === "corners" && (n(m.home_corners)+n(m.away_corners)) < 10) return false;
+        return true;
+      });
+      if (siralama.value === "desc") liste = liste.slice().reverse();
+      tablo.innerHTML = liste.map((m, i) => `<tr><td>${m.id ?? i+1}</td><td>${m.date||"-"}</td><td>${m.home||"-"}</td><td><strong>${m.score||"-"}</strong></td><td>${m.away||"-"}</td><td>${m.home_corners||"-"}-${m.away_corners||"-"}</td><td>${m.home_yellow||"-"}-${m.away_yellow||"-"}</td><td>${m.home_red||"-"}-${m.away_red||"-"}</td></tr>`).join("");
+    }
+    fetch("./stats.json?t=" + Date.now()).then(r => r.json()).then(d => {
+      maclar = d.matches || d.recent_matches || [];
+      meta.textContent = `Oynanan maç: ${maclar.length}`;
+      const set = new Set(maclar.flatMap(m => [m.home, m.away]).filter(Boolean));
+      [...set].sort().forEach(x => takim.innerHTML += `<option value="${x}">${x}</option>`);
+      ciz();
+    });
+    [arama, takim, siralama, ozel].forEach(e => e.addEventListener("input", ciz));
+    [takim, siralama, ozel].forEach(e => e.addEventListener("change", ciz));
+  </script>
+</body>
+</html>
