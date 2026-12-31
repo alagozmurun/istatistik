@@ -2,6 +2,74 @@
 <html lang="tr">
 <head>
   <meta charset="UTF-8" />
+  <script>
+(function () {
+  const LIGLER = {
+    en: ["Premier Lig", "ENG_1_premier-league"],
+    es: ["La Liga", "ESP_1_la-liga"],
+    it: ["Serie A", "ITA_1_serie-a"],
+    de: ["Bundesliga", "GER_1_bundesliga"],
+    tr: ["Süper Lig", "TUR_1_super-lig"]
+  };
+  const istek = new URLSearchParams(location.search).get("lig");
+  const lig = LIGLER[istek] ? istek : "en";
+  const KOK = "https://raw.githubusercontent.com/oladeeayo/open-matchday/master/data/";
+  const asil = window.fetch.bind(window);
+
+  const bol = s => s.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(h => h.replace(/^"|"$/g, "").trim());
+
+  function csvOku(dosya) {
+    return asil(KOK + LIGLER[lig][1] + "/" + dosya + "_2627.csv?t=" + Date.now())
+      .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.text(); })
+      .then(metin => {
+        const [ilk, ...satirlar] = metin.trim().split(/\r?\n/);
+        const basliklar = bol(ilk);
+        return satirlar.map(s => {
+          const h = bol(s);
+          return Object.fromEntries(basliklar.map((b, i) => [b, h[i]]));
+        });
+      });
+  }
+
+  function al_(m, taraf, ad) {
+    const k = Object.keys(m).find(k =>
+      k.startsWith(taraf + "_") && k.includes(ad) && !/_(1h|2h|ht)/.test(k));
+    return k ? m[k] : "";
+  }
+
+  const cevir = m => ({
+    date: m.date, home: m.home, away: m.away, score: m.ft_home + "-" + m.ft_away,
+    home_corners: al_(m, "home", "corner"), away_corners: al_(m, "away", "corner"),
+    home_yellow: al_(m, "home", "yellow"), away_yellow: al_(m, "away", "yellow"),
+    home_red: al_(m, "home", "red"), away_red: al_(m, "away", "red")
+  });
+
+  const yanit = veri => new Response(JSON.stringify(veri));
+
+  // Premier Lig dışındaki liglerde veriler internetten alınır
+  window.fetch = function (adres, ayar) {
+    const a = String(adres);
+    if (lig === "en") return asil(adres, ayar);
+    if (a.includes("stats.json"))
+      return csvOku("results").then(l => yanit({ matches: l.map(cevir) }));
+    if (a.includes("openfootball"))
+      return csvOku("fixtures").then(l => yanit({
+        matches: l.map(m => ({ date: m.date, time: m.time, team1: m.home, team2: m.away }))
+      }));
+    return asil(a.replace("ENG_1_premier-league", LIGLER[lig][1]), ayar);
+  };
+
+  document.addEventListener("DOMContentLoaded", () => {
+    const menu = document.createElement("p");
+    menu.innerHTML = Object.entries(LIGLER).map(([kod, [ad]]) =>
+      `<a href="?lig=${kod}" style="margin-right:16px;${kod === lig ? "font-weight:bold" : ""}">${ad}</a>`
+    ).join("");
+    const baslik = document.querySelector("h1");
+    baslik.textContent = LIGLER[lig][0] + " İstatistik";
+    baslik.after(menu);
+  });
+})();
+</script>
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Premier Lig</title>
   <style>
