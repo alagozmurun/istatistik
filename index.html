@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Premier Lig Korner &amp; Kart İstatistikleri</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 920px; margin: 2rem auto; padding: 0 1rem; }
+    input { padding: 8px 10px; width: 100%; max-width: 320px; margin: 12px 0; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { border-bottom: 1px solid #ddd; padding: 8px; text-align: left; font-size: 14px; }
+    th { background: #f4f4f4; }
+    .meta { color: #555; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <h1>Premier Lig Korner &amp; Kart İstatistikleri</h1>
+  <p class="meta" id="meta">Yükleniyor...</p>
+  <input id="arama" type="text" placeholder="Takım ara (ör. Arsenal, Liverpool)..." />
+  <table>
+    <thead>
+      <tr>
+        <th>Tarih</th>
+        <th>Ev Sahibi</th>
+        <th>Deplasman</th>
+        <th>Korner (E-D)</th>
+        <th>Sarı Kart (E-D)</th>
+        <th>Kırmızı (E-D)</th>
+      </tr>
+    </thead>
+    <tbody id="tablo"></tbody>
+  </table>
+
+  <script>
+    let tumMaclar = [];
+    const tbody = document.getElementById("tablo");
+    const meta = document.getElementById("meta");
+    const arama = document.getElementById("arama");
+
+    function ciz(liste) {
+      tbody.innerHTML = liste.map(m => `
+        <tr>
+          <td>${m.date}</td>
+          <td>${m.home}</td>
+          <td>${m.away}</td>
+          <td>${m.home_corners || "-"} - ${m.away_corners || "-"}</td>
+          <td>${m.home_yellow || "-"} - ${m.away_yellow || "-"}</td>
+          <td>${m.home_red || "-"} - ${m.away_red || "-"}</td>
+        </tr>
+      `).join("");
+    }
+
+    fetch("./stats.json?t=" + Date.now())
+      .then(r => {
+        if (!r.ok) throw new Error("stats.json bulunamadı");
+        return r.json();
+      })
+      .then(data => {
+        meta.textContent = `Son güncelleme (UTC): ${data.updated_at_utc} | Toplam maç: ${data.total_matches}`;
+        tumMaclar = (data.recent_matches || []).slice().reverse();
+        ciz(tumMaclar);
+      })
+      .catch(err => {
+        meta.textContent = "Veri okunamadı: " + err.message;
+      });
+
+    arama.addEventListener("input", () => {
+      const q = arama.value.toLowerCase().trim();
+      ciz(tumMaclar.filter(m =>
+        m.home.toLowerCase().includes(q) || m.away.toLowerCase().includes(q)
+      ));
+    });
+  </script>
+</body>
+</html>
