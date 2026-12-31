@@ -1,35 +1,70 @@
- <!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="tr">
 <head>
   <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Premier Lig</title>
   <style>
     body { font-family: system-ui, sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; }
     table { width: 100%; border-collapse: collapse; margin-top: 12px; }
     th, td { border-bottom: 1px solid #ddd; padding: 8px; text-align: left; font-size: 14px; }
+    .filtreler { display: flex; flex-wrap: wrap; gap: 12px; }
+    .filtreler input { width: 70px; }
+    .tablo-kutu { overflow-x: auto; }
   </style>
 </head>
 <body>
   <h1>Premier Lig İstatistik</h1>
+  <div class="filtreler">
+    <label>Takım: <select id="takim"><option value="">Tüm takımlar</option></select></label>
+    <label>Toplam korner en az: <input type="number" id="korner" min="0"></label>
+    <label>Toplam kart en az: <input type="number" id="kart" min="0"></label>
+  </div>
   <p id="durum">Yükleniyor...</p>
-  <table>
-    <thead>
-      <tr><th>Tarih</th><th>Ev</th><th>Skor</th><th>Deplasman</th><th>Korner</th><th>Sarı</th><th>Kırmızı</th></tr>
-    </thead>
-    <tbody id="tablo"></tbody>
-  </table>
+  <div class="tablo-kutu">
+    <table>
+      <thead>
+        <tr><th>Tarih</th><th>Ev</th><th>Skor</th><th>Deplasman</th><th>Korner</th><th>Sarı</th><th>Kırmızı</th></tr>
+      </thead>
+      <tbody id="tablo"></tbody>
+    </table>
+  </div>
   <script>
+    const al = id => document.getElementById(id);
+    let maclar = [];
+
+    // 0 değeri "-" olarak görünmesin diye ?? kullanılıyor
+    const yaz = v => v ?? "-";
+    const topla = (...d) => d.reduce((t, v) => t + (Number(v) || 0), 0);
+
+    function goster() {
+      const takim = al("takim").value;
+      const enAzKorner = Number(al("korner").value);
+      const enAzKart = Number(al("kart").value);
+
+      const secilen = maclar.filter(m =>
+        (!takim || m.home === takim || m.away === takim) &&
+        topla(m.home_corners, m.away_corners) >= enAzKorner &&
+        topla(m.home_yellow, m.away_yellow, m.home_red, m.away_red) >= enAzKart
+      );
+
+      al("durum").textContent = "Maç sayısı: " + secilen.length + " / " + maclar.length;
+      al("tablo").innerHTML = secilen.map(m =>
+        `<tr><td>${yaz(m.date)}</td><td>${yaz(m.home)}</td><td>${yaz(m.score)}</td><td>${yaz(m.away)}</td><td>${yaz(m.home_corners)}-${yaz(m.away_corners)}</td><td>${yaz(m.home_yellow)}-${yaz(m.away_yellow)}</td><td>${yaz(m.home_red)}-${yaz(m.away_red)}</td></tr>`
+      ).join("");
+    }
+
     fetch("./stats.json?t=" + Date.now())
       .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
       .then(d => {
-        const list = Array.isArray(d.matches) ? d.matches.slice().reverse() : [];
-        document.getElementById("durum").textContent = "Maç sayısı: " + list.length;
-        document.getElementById("tablo").innerHTML = list.map(m =>
-          `<tr><td>${m.date||"-"}</td><td>${m.home||"-"}</td><td>${m.score||"-"}</td><td>${m.away||"-"}</td><td>${m.home_corners||"-"}-${m.away_corners||"-"}</td><td>${m.home_yellow||"-"}-${m.away_yellow||"-"}</td><td>${m.home_red||"-"}-${m.away_red||"-"}</td></tr>`
-        ).join("");
+        maclar = Array.isArray(d.matches) ? d.matches.slice().reverse() : [];
+        const takimlar = [...new Set(maclar.flatMap(m => [m.home, m.away]).filter(Boolean))].sort();
+        takimlar.forEach(t => al("takim").add(new Option(t, t)));
+        ["takim", "korner", "kart"].forEach(id => al(id).addEventListener("input", goster));
+        goster();
       })
       .catch(e => {
-        document.getElementById("durum").textContent = "Hata: " + e.message;
+        al("durum").textContent = "Hata: " + e.message;
       });
   </script>
 </body>
