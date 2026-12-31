@@ -609,3 +609,111 @@
   };
 })();
 </script>
+<script>
+(function () {
+  const KOK = "https://raw.githubusercontent.com/oladeeayo/open-matchday/master/data/";
+  const LIGLER = {
+    "Premier Lig": "ENG_1_premier%2Dleague",
+    "La Liga": "ESP_1_la-liga",
+    "Serie A": "ITA_1_serie-a",
+    "Bundesliga": "GER_1_bundesliga",
+    "Süper Lig": "TUR_1_super-lig"
+  };
+
+  const btn = document.createElement("button");
+  btn.textContent = "En Çok Korner (İlk 20)";
+  document.querySelector("nav").append(btn);
+
+  const bolum = document.createElement("section");
+  bolum.hidden = true;
+  bolum.innerHTML = `<h2>Haftanın en kornerli 20 maçı</h2><p></p><div class="tablo-kutu"><table></table></div>`;
+  al("analiz").after(bolum);
+  const durum = bolum.querySelector("p");
+  const tablo = bolum.querySelector("table");
+
+  const eskiSekme = sekmeAc;
+  sekmeAc = function (ad) {
+    eskiSekme(ad);
+    bolum.hidden = true;
+    btn.classList.remove("secili");
+  };
+
+  const bol = s => s.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(h => h.replace(/^"|"$/g, "").trim());
+
+  async function csv(klasor, dosya) {
+    const r = await fetch(KOK + klasor + "/" + dosya + "_2627.csv");
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const [ilk, ...satirlar] = (await r.text()).trim().split(/\r?\n/);
+    const basliklar = bol(ilk);
+    return satirlar.map(s => {
+      const h = bol(s);
+      return Object.fromEntries(basliklar.map((b, i) => [b, h[i]]));
+    });
+  }
+
+  function korner(m, taraf) {
+    const k = Object.keys(m).find(k =>
+      k.startsWith(taraf + "_") && k.includes("corner") && !/_(1h|2h|ht)/.test(k));
+    return k ? m[k] : "";
+  }
+
+  async function ligHesapla(ad, klasor) {
+    const [sonuclar, fikstur] = await Promise.all([csv(klasor, "results"), csv(klasor, "fixtures")]);
+    const maclarLig = sonuclar.map(m => ({
+      date: m.date, home: m.home, away: m.away,
+      home_corners: korner(m, "home"), away_corners: korner(m, "away")
+    })).filter(m => dolu(m.home_corners) && dolu(m.away_corners))
+      .sort((a, b) => a.date.localeCompare(b.date));
+    if (maclarLig.length < 40) throw new Error("yeterli korner verisi yok");
+
+    const model = modelKur(maclarLig);
+    const oynayan = new Set(maclarLig.flatMap(m => [m.home, m.away]));
+    const gun = d => d.toLocaleDateString("en-CA");
+    const bugun = new Date(), son = new Date();
+    son.setDate(son.getDate() + 7);
+
+    return fikstur
+      .filter(m => m.date >= gun(bugun) && m.date <= gun(son) &&
+        oynayan.has(m.home) && oynayan.has(m.away))
+      .map(m => {
+        const x = model.tahmin(m.home, m.away), mu = x.ev + x.dep;
+        return { lig: ad, date: m.date, home: m.home, away: m.away, ev: x.ev, dep: x.dep, mu,
+          ust: SINIRLAR.map(s => ustIhtimali(mu, s, model.alfa) * 100),
+          sonVeri: maclarLig[maclarLig.length - 1].date };
+      });
+  }
+
+  async function ciz() {
+    durum.textContent = "Hesaplanıyor...";
+    tablo.innerHTML = "";
+    const adlar = Object.keys(LIGLER);
+    const cevaplar = await Promise.allSettled(adlar.map(ad => ligHesapla(ad, LIGLER[ad])));
+
+    const hepsi = [], notlar = [];
+    cevaplar.forEach((c, i) => {
+      if (c.status === "rejected") { notlar.push(`${adlar[i]} alınamadı (${c.reason.message})`); return; }
+      if (!c.value.length) { notlar.push(`${adlar[i]}: bu hafta maç bulunamadı`); return; }
+      notlar.push(`${adlar[i]} verisi ${c.value[0].sonVeri} tarihine kadar`);
+      hepsi.push(...c.value);
+    });
+
+    const ilk20 = hepsi.sort((a, b) => b.mu - a.mu).slice(0, 20);
+    durum.textContent = notlar.join(". ") + ".";
+    if (!ilk20.length) return;
+
+    tablo.innerHTML = `<tr><th>#</th><th>Lig</th><th>Tarih</th><th>Maç</th><th>Beklenen korner</th>` +
+      SINIRLAR.map(s => `<th>${s} üst</th>`).join("") + `</tr>` +
+      ilk20.map((m, i) => `<tr><td>${i + 1}</td><td>${m.lig}</td><td>${m.date}</td>
+        <td>${m.home} - ${m.away}</td>
+        <td><b>${m.mu.toFixed(2)}</b> (${m.ev.toFixed(1)} + ${m.dep.toFixed(1)})</td>` +
+        m.ust.map(p => `<td>%${p.toFixed(1)}</td>`).join("") + `</tr>`).join("");
+  }
+
+  btn.onclick = () => {
+    sekmeAc("yok");
+    bolum.hidden = false;
+    btn.classList.add("secili");
+    ciz();
+  };
+})();
+</script>
