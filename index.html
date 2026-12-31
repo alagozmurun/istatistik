@@ -483,3 +483,61 @@
     .catch(e => { mesaj = "Şut verisi alınamadı: " + e.message; ihtimalHesapla(); });
 })();
 </script>
+<script>
+(function () {
+  const btn = document.createElement("button");
+  btn.textContent = "Beklenen Korner";
+  al("btn-hafta").after(btn);
+
+  const bolum = document.createElement("section");
+  bolum.hidden = true;
+  bolum.innerHTML = `<h2>Beklenen Korner</h2><p></p><div class="tablo-kutu"><table></table></div>`;
+  al("analiz").after(bolum);
+  const durum = bolum.querySelector("p");
+  const tablo = bolum.querySelector("table");
+
+  const eskiSekme = sekmeAc;
+  sekmeAc = function (ad) {
+    eskiSekme(ad);
+    bolum.hidden = true;
+    btn.classList.remove("secili");
+  };
+
+  function ciz(fikstur) {
+    const tam = kornerli();
+    if (!tam.length) { durum.textContent = "Maç verisi henüz yüklenmedi, tekrar tıkla."; return; }
+    const model = modelKur(tam.slice().reverse());
+
+    const gun = d => d.toLocaleDateString("en-CA");
+    const bugun = new Date(), son = new Date();
+    son.setDate(son.getDate() + 7);
+    const gelecek = fikstur.filter(m => m.date >= gun(bugun))
+      .sort((a, b) => a.date.localeCompare(b.date));
+    let liste = gelecek.filter(m => m.date <= gun(son));
+    if (!liste.length) liste = gelecek.slice(0, 10);
+
+    tablo.innerHTML = `<tr><th>Tarih</th><th>Maç</th><th>Beklenen korner</th>` +
+      SINIRLAR.map(s => `<th>${s} üst</th>`).join("") + `</tr>` +
+      liste.map(m => {
+        const ev = esle(m.team1), dep = esle(m.team2);
+        const bas = `<tr><td>${m.date}</td><td>${m.team1} - ${m.team2}</td>`;
+        if (!ev || !dep) return bas + `<td colspan="4">İstatistik yok</td></tr>`;
+        const x = model.tahmin(ev, dep), mu = x.ev + x.dep;
+        return bas + `<td><b>${mu.toFixed(2)}</b></td>` +
+          SINIRLAR.map(s => `<td>%${(ustIhtimali(mu, s, model.alfa) * 100).toFixed(1)}</td>`).join("") + `</tr>`;
+      }).join("");
+    durum.textContent = liste.length ? "" : "Yaklaşan maç bulunamadı.";
+  }
+
+  btn.onclick = () => {
+    sekmeAc("yok");
+    bolum.hidden = false;
+    btn.classList.add("secili");
+    durum.textContent = "Hesaplanıyor...";
+    fetch(FIKSTUR)
+      .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+      .then(d => ciz(d.matches))
+      .catch(e => { durum.textContent = "Fikstür alınamadı: " + e.message; });
+  };
+})();
+</script>
