@@ -401,3 +401,85 @@
   };
 })();
 </script>
+<script>
+(function () {
+  const ADRES = "https://raw.githubusercontent.com/oladeeayo/open-matchday/master/data/ENG_1_premier-league/results_2627.csv";
+  const AGIRLIK = 0.25; // şut ve ortanın tahmine etkisi (0 = kapalı)
+  let veri = {}, olculer = [], mesaj = "Şut verisi henüz yüklenmedi.";
+
+  const bol = s => s.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(h => h.replace(/^"|"$/g, "").trim());
+  const no = (ev, dep) => anahtar(ev) + "|" + anahtar(dep);
+
+  // Yalnızca modele verilen maçların verisi kullanılır (test hilesiz olsun diye)
+  function carpan(liste, ev, dep) {
+    const satirlar = liste.map(m => veri[no(m.home, m.away)]).filter(Boolean);
+    const sonuc = { ev: 1, dep: 1 };
+    let adet = 0, evCarpim = 1, depCarpim = 1;
+
+    olculer.forEach(k => {
+      const tam = satirlar.filter(m => dolu(m["home_" + k]) && dolu(m["away_" + k]));
+      if (!tam.length) return;
+      const ort = (l, taraf, lig) =>
+        (l.reduce((t, m) => t + Number(m[taraf + "_" + k]), 0) + 5 * lig) / (l.length + 5);
+      const ligEv = ortalama(tam.map(m => Number(m["home_" + k])));
+      const ligDep = ortalama(tam.map(m => Number(m["away_" + k])));
+      if (!ligEv || !ligDep) return;
+      const evMac = tam.filter(m => anahtar(m.home) === anahtar(ev));
+      const depMac = tam.filter(m => anahtar(m.away) === anahtar(dep));
+
+      evCarpim *= (ort(evMac, "home", ligEv) + ort(depMac, "home", ligEv)) / 2 / ligEv;
+      depCarpim *= (ort(depMac, "away", ligDep) + ort(evMac, "away", ligDep)) / 2 / ligDep;
+      adet++;
+    });
+
+    if (adet) {
+      sonuc.ev = Math.pow(evCarpim, AGIRLIK / adet);
+      sonuc.dep = Math.pow(depCarpim, AGIRLIK / adet);
+    }
+    return sonuc;
+  }
+
+  const eskiModel = modelKur;
+  modelKur = function (liste) {
+    const model = eskiModel(liste);
+    const temel = model.tahmin;
+    model.tahmin = (ev, dep) => {
+      const x = temel(ev, dep), c = carpan(liste, ev, dep);
+      return { ev: x.ev * c.ev, dep: x.dep * c.dep };
+    };
+    return model;
+  };
+
+  const eskiHesap = ihtimalHesapla;
+  ihtimalHesapla = function () {
+    eskiHesap();
+    const kutu = al("ihtimal");
+    if (!kutu.querySelector("table")) return;
+    kutu.querySelectorAll("p").forEach(p => {
+      if (p.textContent.includes("Kullanılan veriler")) p.remove();
+    });
+    const not = document.createElement("p");
+    not.textContent = mesaj;
+    kutu.append(not);
+  };
+
+  fetch(ADRES)
+    .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.text(); })
+    .then(metin => {
+      const satirlar = metin.trim().split(/\r?\n/);
+      const basliklar = bol(satirlar[0]);
+      satirlar.slice(1).forEach(s => {
+        const h = bol(s);
+        const m = Object.fromEntries(basliklar.map((b, i) => [b, h[i]]));
+        veri[no(m.home, m.away)] = m;
+      });
+      olculer = basliklar.filter(b => /^home_.*(shot|sot|cross|block)/.test(b))
+        .map(b => b.slice(5)).filter(k => basliklar.includes("away_" + k));
+      const orta = olculer.some(k => k.includes("cross"));
+      mesaj = !olculer.length ? "Şut ve orta verisi bulunamadı, tahmin yalnızca kornerden."
+        : `Tahmine katılan ek veri: ${orta ? "şut ve orta" : "şut (orta verisi yok)"}.`;
+      ihtimalHesapla();
+    })
+    .catch(e => { mesaj = "Şut verisi alınamadı: " + e.message; ihtimalHesapla(); });
+})();
+</script>
