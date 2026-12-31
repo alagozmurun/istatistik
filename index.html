@@ -8,53 +8,68 @@
     body { font-family: system-ui, sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; }
     table { width: 100%; border-collapse: collapse; margin-top: 12px; }
     th, td { border-bottom: 1px solid #ddd; padding: 8px; text-align: left; font-size: 14px; }
-    .filtreler, .karsilastir { display: flex; flex-wrap: wrap; gap: 12px; }
+    .filtreler, .karsilastir, nav { display: flex; flex-wrap: wrap; gap: 12px; }
     .karsilastir > div { flex: 1 1 320px; overflow-x: auto; }
     .filtreler input { width: 70px; }
     .tablo-kutu { overflow-x: auto; }
+    nav button { padding: 8px 16px; cursor: pointer; }
+    nav button.secili { font-weight: bold; border-bottom: 3px solid #37003c; }
   </style>
 </head>
 <body>
   <h1>Premier Lig İstatistik</h1>
+  <nav>
+    <button id="btn-istatistik" class="secili">İstatistik</button>
+    <button id="btn-hafta">Haftanın Maçları</button>
+  </nav>
 
-  <h2>Takım ortalamaları</h2>
-  <div class="karsilastir">
-    <div>
-      <label>Takım 1 (ev sahibi): <select id="takim1"><option value="">Seç</option></select></label>
-      <div id="sonuc1"></div>
-    </div>
-    <div>
-      <label>Takım 2 (deplasman): <select id="takim2"><option value="">Seç</option></select></label>
-      <div id="sonuc2"></div>
-    </div>
-  </div>
-  <div id="ihtimal" class="tablo-kutu"></div>
+  <section id="hafta" hidden>
+    <h2 id="hafta-baslik">Haftanın Maçları</h2>
+    <p id="hafta-durum">Yükleniyor...</p>
+    <div class="tablo-kutu"><table id="fikstur"></table></div>
+  </section>
 
-  <h2>Maç listesi</h2>
-  <div class="filtreler">
-    <label>Takım: <select id="takim"><option value="">Tüm takımlar</option></select></label>
-    <label>Toplam korner en az: <input type="number" id="korner" min="0"></label>
-    <label>Toplam kart en az: <input type="number" id="kart" min="0"></label>
-  </div>
-  <p id="durum">Yükleniyor...</p>
-  <div class="tablo-kutu">
-    <table>
-      <thead>
-        <tr><th>Tarih</th><th>Ev</th><th>Skor</th><th>Deplasman</th><th>Korner</th><th>Sarı</th><th>Kırmızı</th></tr>
-      </thead>
-      <tbody id="tablo"></tbody>
-    </table>
-  </div>
+  <section id="istatistik">
+    <h2>Takım ortalamaları</h2>
+    <div class="karsilastir">
+      <div>
+        <label>Takım 1 (ev sahibi): <select id="takim1"><option value="">Seç</option></select></label>
+        <div id="sonuc1"></div>
+      </div>
+      <div>
+        <label>Takım 2 (deplasman): <select id="takim2"><option value="">Seç</option></select></label>
+        <div id="sonuc2"></div>
+      </div>
+    </div>
+    <div id="ihtimal" class="tablo-kutu"></div>
+
+    <h2>Maç listesi</h2>
+    <div class="filtreler">
+      <label>Takım: <select id="takim"><option value="">Tüm takımlar</option></select></label>
+      <label>Toplam korner en az: <input type="number" id="korner" min="0"></label>
+      <label>Toplam kart en az: <input type="number" id="kart" min="0"></label>
+    </div>
+    <p id="durum">Yükleniyor...</p>
+    <div class="tablo-kutu">
+      <table>
+        <thead>
+          <tr><th>Tarih</th><th>Ev</th><th>Skor</th><th>Deplasman</th><th>Korner</th><th>Sarı</th><th>Kırmızı</th></tr>
+        </thead>
+        <tbody id="tablo"></tbody>
+      </table>
+    </div>
+  </section>
 
   <script>
+    const FIKSTUR = "https://raw.githubusercontent.com/openfootball/football.json/master/2026-27/en.1.json";
     const al = id => document.getElementById(id);
     let maclar = [];
+    let takimlar = [];
 
     const yaz = v => v ?? "-";
     const topla = (...d) => d.reduce((t, v) => t + (Number(v) || 0), 0);
     const dolu = v => v !== null && v !== undefined && v !== "";
     const ortalama = d => d.reduce((t, v) => t + v, 0) / d.length;
-
     const kornerSay = (m, taraf) => topla(m[taraf + "_corners"]);
     const kartSay = (m, taraf) => topla(m[taraf + "_yellow"], m[taraf + "_red"]);
 
@@ -70,28 +85,23 @@
         const ort = t => n ? (t / n).toFixed(2) : "-";
         return `<tr><td>${baslik}</td><td>${n}</td><td>${ort(kendi)}</td><td>${ort(rakip)}</td><td>${ort(kendi + rakip)}</td></tr>`;
       };
-
       return `<table><tr><th>${ad}</th><th>Maç</th><th>Kendi</th><th>Rakip</th><th>Toplam</th></tr>` +
         satir("İç saha", hepsi.filter(m => m.home === takim)) +
         satir("Deplasman", hepsi.filter(m => m.away === takim)) +
-        satir("Genel", hepsi) +
-        `</table>`;
+        satir("Genel", hepsi) + `</table>`;
     }
 
     function takimOzeti(secimId, sonucId) {
       const takim = al(secimId).value;
       if (!takim) { al(sonucId).innerHTML = ""; return; }
-
       const oynadigi = maclar.filter(m => m.home === takim || m.away === takim);
-      const kornerli = oynadigi.filter(m => dolu(m.home_corners) && dolu(m.away_corners));
-      const kartli = oynadigi.filter(m => dolu(m.home_yellow) && dolu(m.away_yellow));
-
       al(sonucId).innerHTML =
-        ortalamaTablosu("Korner", takim, kornerli, kornerSay) +
-        ortalamaTablosu("Kart", takim, kartli, kartSay);
+        ortalamaTablosu("Korner", takim,
+          oynadigi.filter(m => dolu(m.home_corners) && dolu(m.away_corners)), kornerSay) +
+        ortalamaTablosu("Kart", takim,
+          oynadigi.filter(m => dolu(m.home_yellow) && dolu(m.away_yellow)), kartSay);
     }
 
-    // Poisson modeli: toplam korner sınırdan fazla olma ihtimali
     function ustIhtimali(beklenen, sinir) {
       let terim = Math.exp(-beklenen), altToplam = terim;
       for (let k = 1; k <= Math.floor(sinir); k++) {
@@ -129,21 +139,22 @@
 
       kutu.innerHTML =
         `<h3>${t1} - ${t2}</h3>
-         <p>Beklenen toplam korner: ${beklenen.toFixed(2)}
-         (${t1}: ${t1Korner.toFixed(2)}, ${t2}: ${t2Korner.toFixed(2)})</p>
+         <p>Beklenen toplam korner: ${beklenen.toFixed(2)}</p>
          <table><tr><th>Sınır</th><th>Geçmiş maçlarda</th><th>Model tahmini</th></tr>${satirlar}</table>`;
+    }
+
+    function analizEt() {
+      takimOzeti("takim1", "sonuc1");
+      takimOzeti("takim2", "sonuc2");
+      ihtimalHesapla();
     }
 
     function goster() {
       const takim = al("takim").value;
-      const enAzKorner = Number(al("korner").value);
-      const enAzKart = Number(al("kart").value);
-
       const secilen = maclar.filter(m =>
         (!takim || m.home === takim || m.away === takim) &&
-        topla(m.home_corners, m.away_corners) >= enAzKorner &&
-        topla(m.home_yellow, m.away_yellow, m.home_red, m.away_red) >= enAzKart
-      );
+        topla(m.home_corners, m.away_corners) >= Number(al("korner").value) &&
+        topla(m.home_yellow, m.away_yellow, m.home_red, m.away_red) >= Number(al("kart").value));
 
       al("durum").textContent = "Maç sayısı: " + secilen.length + " / " + maclar.length;
       al("tablo").innerHTML = secilen.map(m =>
@@ -151,20 +162,82 @@
       ).join("");
     }
 
+    function sekmeAc(ad) {
+      ["istatistik", "hafta"].forEach(s => {
+        al(s).hidden = s !== ad;
+        al("btn-" + s).classList.toggle("secili", s === ad);
+      });
+    }
+
+    // Fikstürdeki takım adını stats.json'daki adla eşleştirir
+    function anahtar(ad) {
+      const k = ad.toLowerCase().replace(/&/g, "and")
+        .replace(/\b(afc|fc)\b/g, "").replace(/[^a-z]/g, "");
+      const takma = {
+        manutd: "manchesterunited", manunited: "manchesterunited", mancity: "manchestercity",
+        spurs: "tottenhamhotspur", tottenham: "tottenhamhotspur",
+        newcastle: "newcastleunited", brighton: "brightonandhovealbion",
+        forest: "nottinghamforest", nottingham: "nottinghamforest", nottmforest: "nottinghamforest",
+        leeds: "leedsunited", hull: "hullcity", coventry: "coventrycity", ipswich: "ipswichtown"
+      };
+      return takma[k] || k;
+    }
+    const esle = ad => takimlar.find(t => anahtar(t) === anahtar(ad));
+
+    function fiksturGoster(tumu) {
+      const gun = d => d.toLocaleDateString("en-CA"); // YYYY-AA-GG
+      const bugun = new Date(), son = new Date();
+      son.setDate(son.getDate() + 7);
+
+      const gelecek = tumu.filter(m => m.date >= gun(bugun))
+        .sort((a, b) => (a.date + (a.time || "")).localeCompare(b.date + (b.time || "")));
+      let liste = gelecek.filter(m => m.date <= gun(son));
+      if (!liste.length) {
+        liste = gelecek.slice(0, 10);
+        al("hafta-baslik").textContent = "Sıradaki Maçlar";
+      }
+
+      al("hafta-durum").textContent = liste.length
+        ? "Saatler İngiltere saatidir."
+        : "Yaklaşan maç bulunamadı.";
+
+      liste.forEach(m => {
+        const tr = al("fikstur").insertRow();
+        [m.date, m.time || "-", m.team1, m.team2].forEach(v => tr.insertCell().textContent = v);
+        const hucre = tr.insertCell();
+        const ev = esle(m.team1), dep = esle(m.team2);
+        if (!ev || !dep) { hucre.textContent = "İstatistik yok"; return; }
+        const btn = document.createElement("button");
+        btn.textContent = "Analiz et";
+        btn.onclick = () => {
+          al("takim1").value = ev;
+          al("takim2").value = dep;
+          analizEt();
+          sekmeAc("istatistik");
+          window.scrollTo(0, 0);
+        };
+        hucre.append(btn);
+      });
+    }
+
+    al("btn-istatistik").onclick = () => sekmeAc("istatistik");
+    al("btn-hafta").onclick = () => sekmeAc("hafta");
+
     fetch("./stats.json?t=" + Date.now())
       .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
       .then(d => {
         maclar = Array.isArray(d.matches) ? d.matches.slice().reverse() : [];
-        const takimlar = [...new Set(maclar.flatMap(m => [m.home, m.away]).filter(Boolean))].sort();
+        takimlar = [...new Set(maclar.flatMap(m => [m.home, m.away]).filter(Boolean))].sort();
         takimlar.forEach(t => ["takim", "takim1", "takim2"].forEach(id => al(id).add(new Option(t, t))));
         ["takim", "korner", "kart"].forEach(id => al(id).addEventListener("input", goster));
-        al("takim1").addEventListener("change", () => { takimOzeti("takim1", "sonuc1"); ihtimalHesapla(); });
-        al("takim2").addEventListener("change", () => { takimOzeti("takim2", "sonuc2"); ihtimalHesapla(); });
+        ["takim1", "takim2"].forEach(id => al(id).addEventListener("change", analizEt));
         goster();
       })
-      .catch(e => {
-        al("durum").textContent = "Hata: " + e.message;
-      });
+      .catch(e => { al("durum").textContent = "Hata: " + e.message; })
+      .then(() => fetch(FIKSTUR))
+      .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+      .then(d => fiksturGoster(d.matches))
+      .catch(e => { al("hafta-durum").textContent = "Fikstür alınamadı: " + e.message; });
   </script>
 </body>
 </html>
