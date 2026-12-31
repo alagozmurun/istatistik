@@ -3,90 +3,68 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Premier Lig Korner &amp; Kart İstatistikleri</title>
+  <title>Premier Lig İstatistik</title>
   <style>
-    body { font-family: system-ui, sans-serif; max-width: 920px; margin: 2rem auto; padding: 0 1rem; }
-    input { padding: 8px 10px; width: 100%; max-width: 320px; margin: 12px 0; }
+    body { font-family: system-ui, sans-serif; max-width: 980px; margin: 2rem auto; padding: 0 1rem; }
+    .filtreler { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0; }
+    input, select { padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 6px; }
     table { width: 100%; border-collapse: collapse; }
-    th, td { border-bottom: 1px solid #ddd; padding: 8px; text-align: left; font-size: 14px; }
-    th { background: #f4f4f4; }
-    .meta { color: #555; font-size: 14px; }
-    .uyari { background: #fff4e5; border: 1px solid #f0b469; padding: 10px 12px; border-radius: 6px; margin: 12px 0; }
+    th, td { border-bottom: 1px solid #e2e8f0; padding: 8px; text-align: left; font-size: 14px; }
+    th { background: #f8fafc; }
   </style>
 </head>
 <body>
-  <h1>Premier Lig Korner &amp; Kart İstatistikleri</h1>
-  <p class="meta" id="meta">Yükleniyor...</p>
-  <div id="uyari" class="uyari" style="display:none;"></div>
-  <input id="arama" type="text" placeholder="Takım ara (ör. Arsenal, Liverpool)..." />
+  <h1>Premier Lig — Sezonun Tüm Oynanan Maçları</h1>
+  <p id="meta">Yükleniyor...</p>
+  <div class="filtreler">
+    <input id="arama" type="text" placeholder="Takım ara..." />
+    <select id="takim"><option value="">Tüm Takımlar</option></select>
+    <select id="siralama">
+      <option value="desc">En Yeni → En Eski</option>
+      <option value="asc">Sezon Başı → Son</option>
+    </select>
+    <select id="ozel">
+      <option value="all">Tüm Maçlar</option>
+      <option value="cards">4+ Kart Puanı</option>
+      <option value="corners">10+ Korner</option>
+    </select>
+  </div>
   <table>
     <thead>
-      <tr>
-        <th>Tarih</th>
-        <th>Ev Sahibi</th>
-        <th>Deplasman</th>
-        <th>Korner (E-D)</th>
-        <th>Sarı Kart (E-D)</th>
-        <th>Kırmızı (E-D)</th>
-      </tr>
+      <tr><th>#</th><th>Tarih</th><th>Ev Sahibi</th><th>Skor</th><th>Deplasman</th><th>Korner</th><th>Sarı</th><th>Kırmızı</th></tr>
     </thead>
     <tbody id="tablo"></tbody>
   </table>
-
   <script>
-    let tumMaclar = [];
-    const tbody = document.getElementById("tablo");
-    const meta = document.getElementById("meta");
-    const uyari = document.getElementById("uyari");
-    const arama = document.getElementById("arama");
-
-    function uyariGoster(msg) {
-      uyari.style.display = "block";
-      uyari.textContent = msg;
+    let maclar = [];
+    const n = v => Number.isFinite(parseFloat(v)) ? parseFloat(v) : 0;
+    function ciz() {
+      const q = arama.value.toLowerCase().trim(), t = takim.value, o = ozel.value;
+      let liste = maclar.filter(m => {
+        const h = m.home || "", a = m.away || "";
+        if (q && !h.toLowerCase().includes(q) && !a.toLowerCase().includes(q)) return false;
+        if (t && h !== t && a !== t) return false;
+        if (o === "cards" && (n(m.home_yellow)+n(m.away_yellow)+(n(m.home_red)+n(m.away_red))*2) < 4) return false;
+        if (o === "corners" && (n(m.home_corners)+n(m.away_corners)) < 10) return false;
+        return true;
+      });
+      if (siralama.value === "desc") liste = liste.slice().reverse();
+      tablo.innerHTML = liste.map((m, i) => `<tr><td>${m.id ?? i+1}</td><td>${m.date||"-"}</td><td>${m.home||"-"}</td><td><strong>${m.score||"-"}</strong></td><td>${m.away||"-"}</td><td>${m.home_corners||"-"}-${m.away_corners||"-"}</td><td>${m.home_yellow||"-"}-${m.away_yellow||"-"}</td><td>${m.home_red||"-"}-${m.away_red||"-"}</td></tr>`).join("");
     }
-
-    function ciz(liste) {
-      if (!liste.length) {
-        tbody.innerHTML = `<tr><td colspan="6">Gösterilecek maç kaydı bulunamadı.</td></tr>`;
-        return;
-      }
-      tbody.innerHTML = liste.map(m => `
-        <tr>
-          <td>${m.date || "-"}</td>
-          <td>${m.home || "-"}</td>
-          <td>${m.away || "-"}</td>
-          <td>${m.home_corners || "-"} - ${m.away_corners || "-"}</td>
-          <td>${m.home_yellow || "-"} - ${m.away_yellow || "-"}</td>
-          <td>${m.home_red || "-"} - ${m.away_red || "-"}</td>
-        </tr>
-      `).join("");
-    }
-
-    fetch("./stats.json?t=" + Date.now())
-      .then(r => {
-        if (!r.ok) throw new Error("HTTP " + r.status + " (stats.json bulunamadı)");
-        return r.json();
-      })
-      .then(data => {
-        meta.textContent = `Son güncelleme (UTC): ${data.updated_at_utc || "-"} | Toplam maç: ${data.total_matches ?? 0}`;
-        tumMaclar = Array.isArray(data.recent_matches) ? data.recent_matches.slice().reverse() : [];
-        if (!tumMaclar.length) {
-          uyariGoster("stats.json içinde henüz maç yok (total_matches: 0). Actions > Premier Lig Guncelle logunu kontrol edin.");
-        }
-        ciz(tumMaclar);
+    fetch("./stats.json?v=" + Date.now())
+      .then(r => r.json())
+      .then(d => {
+        maclar = Array.isArray(d.matches) ? d.matches : [];
+        meta.textContent = `Oynanan maç: ${maclar.length}`;
+        const set = new Set(maclar.flatMap(m => [m.home, m.away]).filter(Boolean));
+        [...set].sort().forEach(x => takim.innerHTML += `<option value="${x}">${x}</option>`);
+        ciz();
       })
       .catch(err => {
-        meta.textContent = "Veri okunamadı.";
-        uyariGoster("Hata: " + err.message);
-        ciz([]);
+        meta.textContent = "Hata: " + err.message;
       });
-
-    arama.addEventListener("input", () => {
-      const q = arama.value.toLowerCase().trim();
-      ciz(tumMaclar.filter(m =>
-        (m.home || "").toLowerCase().includes(q) || (m.away || "").toLowerCase().includes(q)
-      ));
-    });
+    [arama, takim, siralama, ozel].forEach(e => e.addEventListener("input", ciz));
+    [takim, siralama, ozel].forEach(e => e.addEventListener("change", ciz));
   </script>
 </body>
 </html>
