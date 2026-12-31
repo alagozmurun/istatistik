@@ -827,3 +827,126 @@
   };
 })();
 </script>
+<script>
+(function () {
+  const ADRES = "https://raw.githubusercontent.com/oladeeayo/open-matchday/master/data/ENG_1_premier-league/results_2627.csv";
+  const kutu = document.createElement("div");
+  kutu.innerHTML = `<h3>Kart Analizi</h3>
+    <p><label>Hakemin maç başı kart ortalaması (biliyorsan):
+      <input type="number" step="0.1" min="0" style="width:70px"></label></p>
+    <p><label><input type="checkbox"> Derbi ya da kritik maç</label></p>
+    <div class="tablo-kutu"></div>`;
+  al("ihtimal").after(kutu);
+  const [hakem, derbi] = kutu.querySelectorAll("input");
+  const icerik = kutu.querySelector("div");
+  let veri = [], durum = "Kart verisi yükleniyor...";
+
+  const bol = s => s.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(h => h.replace(/^"|"$/g, "").trim());
+  const ayni = (a, b) => anahtar(a) === anahtar(b);
+  const kart = (m, t) => topla(m[t + "_yellow"], m[t + "_red"]);
+  const faul = (m, t) => Number(m[t + "_fouls"]);
+  const karsi = t => t === "home" ? "away" : "home";
+
+  function puanDurumu() {
+    const p = {};
+    veri.forEach(m => {
+      const e = Number(m.ft_home), d = Number(m.ft_away);
+      p[anahtar(m.home)] = (p[anahtar(m.home)] || 0) + (e > d ? 3 : e === d ? 1 : 0);
+      p[anahtar(m.away)] = (p[anahtar(m.away)] || 0) + (d > e ? 3 : e === d ? 1 : 0);
+    });
+    return Object.keys(p).sort((a, b) => p[b] - p[a]);
+  }
+
+  // taraf: takımın bu maçtaki yeri; deger: kart ya da faul sayısı
+  function istatistik(takim, taraf, deger) {
+    const sahada = veri.filter(m => ayni(m[taraf], takim));
+    const tum = veri.filter(m => ayni(m.home, takim) || ayni(m.away, takim));
+    const yer = m => ayni(m.home, takim) ? "home" : "away";
+    return {
+      n: sahada.length,
+      kendi: ortalama(sahada.map(m => deger(m, taraf))),
+      rakip: ortalama(sahada.map(m => deger(m, karsi(taraf)))),
+      son5: ortalama(tum.slice(-5).map(m => deger(m, yer(m))))
+    };
+  }
+
+  const kiyas = (x, lig) => {
+    const y = Math.round((x / lig - 1) * 100);
+    return Math.abs(y) < 5 ? "lig ortalamasına yakın"
+      : `lig ortalamasından %${Math.abs(y)} ${y > 0 ? "fazla" : "az"}`;
+  };
+
+  function ciz() {
+    const t1 = al("takim1").value, t2 = al("takim2").value;
+    if (!t1 || !t2 || t1 === t2) { icerik.textContent = "İki takım seç."; return; }
+    if (durum) { icerik.textContent = durum; return; }
+
+    const ev = istatistik(t1, "home", kart), dep = istatistik(t2, "away", kart);
+    if (!ev.n || !dep.n) { icerik.textContent = "Bu takımlar için kart verisi yok."; return; }
+
+    const ligEv = ortalama(veri.map(m => kart(m, "home")));
+    const ligDep = ortalama(veri.map(m => kart(m, "away")));
+    const lig = ligEv + ligDep;
+    let mu = (ev.kendi + dep.rakip + dep.kendi + ev.rakip) / 2;
+    const yorum = [
+      `${t1} iç sahada ortalama ${ev.kendi.toFixed(2)} kart görüyor, ${kiyas(ev.kendi, ligEv)}.`,
+      `${t2} deplasmanda ortalama ${dep.kendi.toFixed(2)} kart görüyor, ${kiyas(dep.kendi, ligDep)}.`,
+      `Son 5 maç ortalaması: ${t1} ${ev.son5.toFixed(1)}, ${t2} ${dep.son5.toFixed(1)}.`
+    ];
+
+    const faullu = veri.filter(m => dolu(m.home_fouls) && dolu(m.away_fouls));
+    const f1 = istatistik(t1, "home", faul), f2 = istatistik(t2, "away", faul);
+    if (faullu.length && f1.n && f2.n) {
+      const fLig = ortalama(faullu.map(m => faul(m, "home") + faul(m, "away")));
+      const fMac = (f1.kendi + f2.rakip + f2.kendi + f1.rakip) / 2;
+      mu *= Math.pow(fMac / fLig, 0.3);
+      yorum.push(`Beklenen faul ${fMac.toFixed(1)}, ${kiyas(fMac, fLig)}.`);
+    } else yorum.push("Faul verisi bulunamadı.");
+
+    if (Number(hakem.value) > 0) {
+      const h = Number(hakem.value);
+      mu *= (1 + h / lig) / 2;
+      yorum.push(`Hakemin ortalaması ${h.toFixed(1)}, ${kiyas(h, lig)}.`);
+    } else yorum.push("Hakem bilgisi girilmedi, tahmine katılmadı.");
+
+    const sira = puanDurumu();
+    const s1 = sira.indexOf(anahtar(t1)) + 1, s2 = sira.indexOf(anahtar(t2)) + 1;
+    yorum.push(`Puana göre sıralama: ${t1} ${s1}., ${t2} ${s2}.` +
+      (Math.abs(s1 - s2) <= 3 ? " Takımlar birbirine yakın, maç çekişmeli geçebilir." : ""));
+    if (derbi.checked) {
+      mu *= 1.1;
+      yorum.push("Derbi ya da kritik maç işaretli, beklenti %10 artırıldı.");
+    }
+
+    yorum.push(`<b>Sonuç:</b> Beklenen toplam kart ${mu.toFixed(2)}, lig ortalaması ${lig.toFixed(2)}.`);
+    icerik.innerHTML =
+      `<ul>${yorum.map(y => `<li>${y}</li>`).join("")}</ul>
+       <table><tr><th>Sınır</th><th>Tahmin</th></tr>` +
+      [3.5, 4.5, 5.5].map(s =>
+        `<tr><td>${s} üst</td><td>%${(ustIhtimali(mu, s, 0) * 100).toFixed(1)}</td></tr>`).join("") +
+      `</table>`;
+  }
+
+  const onceki = ihtimalHesapla;
+  ihtimalHesapla = function () { onceki(); ciz(); };
+  hakem.oninput = derbi.onchange = ciz;
+  ["takim1", "takim2"].forEach(id => al(id).addEventListener("change", () => {
+    hakem.value = ""; derbi.checked = false; ciz();
+  }));
+
+  fetch(ADRES)
+    .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.text(); })
+    .then(metin => {
+      const [ilk, ...satirlar] = metin.trim().split(/\r?\n/);
+      const basliklar = bol(ilk);
+      veri = satirlar.map(s => {
+        const h = bol(s);
+        return Object.fromEntries(basliklar.map((b, i) => [b, h[i]]));
+      }).filter(m => dolu(m.home_yellow) && dolu(m.away_yellow))
+        .sort((a, b) => a.date.localeCompare(b.date));
+      durum = veri.length ? "" : "Dosyada kart verisi bulunamadı.";
+      ciz();
+    })
+    .catch(e => { durum = "Kart verisi alınamadı: " + e.message; ciz(); });
+})();
+</script>
