@@ -357,3 +357,47 @@
   </script>
 </body>
 </html>
+<script>
+(function () {
+  const eskiHesap = ihtimalHesapla;
+
+  const kiyas = f => {
+    const y = Math.round((f - 1) * 100);
+    return y === 0 ? "lig ortalaması kadar"
+      : `lig ortalamasından %${Math.abs(y)} ${y > 0 ? "fazla" : "az"}`;
+  };
+
+  ihtimalHesapla = function () {
+    eskiHesap();
+    const t1 = al("takim1").value, t2 = al("takim2").value;
+    const kutu = al("ihtimal");
+    if (!t1 || !t2 || t1 === t2 || !kutu.querySelector("table")) return;
+
+    const tam = kornerli();
+    const model = modelKur(tam.slice().reverse());
+    const x = model.tahmin(t1, t2);
+    const evOrt = ortalama(tam.map(m => Number(m.home_corners)));
+    const depOrt = ortalama(tam.map(m => Number(m.away_corners)));
+    const toplam = x.ev + x.dep, lig = evOrt + depOrt;
+    const fark = toplam - lig;
+
+    const sonuc = Math.abs(fark) < 0.3
+      ? "Bu maç için lig ortalamasına yakın korner bekleniyor."
+      : `Bu maçta lig ortalamasından ${Math.abs(fark).toFixed(2)} korner ${fark > 0 ? "fazla" : "az"} bekleniyor.`;
+
+    const aciklama = document.createElement("div");
+    aciklama.innerHTML =
+      `<h4>Bu tahmin neden böyle?</h4>
+       <p><b>${t1}:</b> Ligde ev sahipleri ortalama ${evOrt.toFixed(2)} korner kullanıyor.
+       ${t1} takımının hücumu ${kiyas(model.h(t1))}. ${t2} takımının rakibe verdiği korner
+       ${kiyas(model.s(t2))}. Beklenen: <b>${x.ev.toFixed(2)}</b></p>
+       <p><b>${t2}:</b> Ligde deplasman takımları ortalama ${depOrt.toFixed(2)} korner kullanıyor.
+       ${t2} takımının hücumu ${kiyas(model.h(t2))}. ${t1} takımının rakibe verdiği korner
+       ${kiyas(model.s(t1))}. Beklenen: <b>${x.dep.toFixed(2)}</b></p>
+       <p><b>Sonuç:</b> Toplam ${toplam.toFixed(2)}, lig ortalaması ${lig.toFixed(2)}. ${sonuc}</p>
+       <p><b>Kullanılan veriler:</b> korner sayıları, ev/deplasman ortalaması, rakip gücü ve
+       maçların yeniliği. Şut, orta ve kart verisi bu tahminde kullanılmıyor.</p>`;
+    kutu.querySelector("table").before(aciklama);
+  };
+})();
+</script>
