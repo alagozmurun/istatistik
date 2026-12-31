@@ -20,14 +20,15 @@
   <h2>Takım ortalamaları</h2>
   <div class="karsilastir">
     <div>
-      <label>Takım 1: <select id="takim1"><option value="">Seç</option></select></label>
+      <label>Takım 1 (ev sahibi): <select id="takim1"><option value="">Seç</option></select></label>
       <div id="sonuc1"></div>
     </div>
     <div>
-      <label>Takım 2: <select id="takim2"><option value="">Seç</option></select></label>
+      <label>Takım 2 (deplasman): <select id="takim2"><option value="">Seç</option></select></label>
       <div id="sonuc2"></div>
     </div>
   </div>
+  <div id="ihtimal" class="tablo-kutu"></div>
 
   <h2>Maç listesi</h2>
   <div class="filtreler">
@@ -52,8 +53,8 @@
     const yaz = v => v ?? "-";
     const topla = (...d) => d.reduce((t, v) => t + (Number(v) || 0), 0);
     const dolu = v => v !== null && v !== undefined && v !== "";
+    const ortalama = d => d.reduce((t, v) => t + v, 0) / d.length;
 
-    // taraf: "home" ya da "away"
     const kornerSay = (m, taraf) => topla(m[taraf + "_corners"]);
     const kartSay = (m, taraf) => topla(m[taraf + "_yellow"], m[taraf + "_red"]);
 
@@ -82,13 +83,55 @@
       if (!takim) { al(sonucId).innerHTML = ""; return; }
 
       const oynadigi = maclar.filter(m => m.home === takim || m.away === takim);
-      // bilgisi eksik maçlar ortalamaya katılmaz
       const kornerli = oynadigi.filter(m => dolu(m.home_corners) && dolu(m.away_corners));
       const kartli = oynadigi.filter(m => dolu(m.home_yellow) && dolu(m.away_yellow));
 
       al(sonucId).innerHTML =
         ortalamaTablosu("Korner", takim, kornerli, kornerSay) +
         ortalamaTablosu("Kart", takim, kartli, kartSay);
+    }
+
+    // Poisson modeli: toplam korner sınırdan fazla olma ihtimali
+    function ustIhtimali(beklenen, sinir) {
+      let terim = Math.exp(-beklenen), altToplam = terim;
+      for (let k = 1; k <= Math.floor(sinir); k++) {
+        terim *= beklenen / k;
+        altToplam += terim;
+      }
+      return (1 - altToplam) * 100;
+    }
+
+    function ihtimalHesapla() {
+      const kutu = al("ihtimal");
+      const t1 = al("takim1").value, t2 = al("takim2").value;
+      if (!t1 || !t2) { kutu.textContent = ""; return; }
+      if (t1 === t2) { kutu.textContent = "İki farklı takım seç."; return; }
+
+      const tam = maclar.filter(m => dolu(m.home_corners) && dolu(m.away_corners));
+      const evde = tam.filter(m => m.home === t1);
+      const dep = tam.filter(m => m.away === t2);
+      if (!evde.length || !dep.length) { kutu.textContent = "Yeterli maç yok."; return; }
+
+      const t1Korner = (ortalama(evde.map(m => Number(m.home_corners))) +
+                        ortalama(dep.map(m => Number(m.home_corners)))) / 2;
+      const t2Korner = (ortalama(dep.map(m => Number(m.away_corners))) +
+                        ortalama(evde.map(m => Number(m.away_corners)))) / 2;
+      const beklenen = t1Korner + t2Korner;
+
+      const gecmis = [...evde, ...dep];
+      const satirlar = [9.5, 10.5, 11.5].map(sinir => {
+        const tutan = gecmis.filter(m =>
+          Number(m.home_corners) + Number(m.away_corners) > sinir).length;
+        return `<tr><td>${sinir} üst</td>
+          <td>%${(tutan / gecmis.length * 100).toFixed(1)} (${tutan}/${gecmis.length})</td>
+          <td>%${ustIhtimali(beklenen, sinir).toFixed(1)}</td></tr>`;
+      }).join("");
+
+      kutu.innerHTML =
+        `<h3>${t1} - ${t2}</h3>
+         <p>Beklenen toplam korner: ${beklenen.toFixed(2)}
+         (${t1}: ${t1Korner.toFixed(2)}, ${t2}: ${t2Korner.toFixed(2)})</p>
+         <table><tr><th>Sınır</th><th>Geçmiş maçlarda</th><th>Model tahmini</th></tr>${satirlar}</table>`;
     }
 
     function goster() {
@@ -115,8 +158,8 @@
         const takimlar = [...new Set(maclar.flatMap(m => [m.home, m.away]).filter(Boolean))].sort();
         takimlar.forEach(t => ["takim", "takim1", "takim2"].forEach(id => al(id).add(new Option(t, t))));
         ["takim", "korner", "kart"].forEach(id => al(id).addEventListener("input", goster));
-        al("takim1").addEventListener("change", () => takimOzeti("takim1", "sonuc1"));
-        al("takim2").addEventListener("change", () => takimOzeti("takim2", "sonuc2"));
+        al("takim1").addEventListener("change", () => { takimOzeti("takim1", "sonuc1"); ihtimalHesapla(); });
+        al("takim2").addEventListener("change", () => { takimOzeti("takim2", "sonuc2"); ihtimalHesapla(); });
         goster();
       })
       .catch(e => {
