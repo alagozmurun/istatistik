@@ -1,114 +1,36 @@
-<!DOCTYPE html>
+ <!DOCTYPE html>
 <html lang="tr">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Premier Lig İstatistik</title>
+  <title>Premier Lig</title>
   <style>
-    body { font-family: system-ui, sans-serif; max-width: 980px; margin: 2rem auto; padding: 0 1rem; }
-    .sekmeler { display: flex; gap: 8px; margin: 14px 0; }
-    .sekme { padding: 8px 14px; border: 1px solid #cbd5e1; background: #fff; border-radius: 6px; cursor: pointer; font-weight: 600; }
-    .sekme.aktif { background: #1d4ed8; color: #fff; border-color: #1d4ed8; }
-    .hafta-liste { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; margin-top: 10px; }
-    .mac-kart { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px; font-size: 13px; }
-    .filtreler { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0; }
-    input, select { padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 6px; }
-    table { width: 100%; border-collapse: collapse; }
-    th, td { border-bottom: 1px solid #e2e8f0; padding: 8px; text-align: left; font-size: 14px; }
-    th { background: #f8fafc; }
+    body { font-family: system-ui, sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+    th, td { border-bottom: 1px solid #ddd; padding: 8px; text-align: left; font-size: 14px; }
   </style>
 </head>
 <body>
   <h1>Premier Lig İstatistik</h1>
-  <p id="meta">Yükleniyor...</p>
-
-  <div class="sekmeler">
-    <button class="sekme aktif" id="btn-hafta" type="button">Haftanın Maçları</button>
-    <button class="sekme" id="btn-tum" type="button">Tüm Maçlar</button>
-  </div>
-
-  <section id="panel-hafta">
-    <h2 id="hafta-baslik" style="font-size:18px;">Haftanın Maçları</h2>
-    <div class="hafta-liste" id="hafta-maclari"></div>
-  </section>
-
-  <section id="panel-tum" style="display:none;">
-    <div class="filtreler">
-      <input id="arama" type="text" placeholder="Takım ara..." />
-      <select id="takim"><option value="">Tüm Takımlar</option></select>
-      <select id="siralama">
-        <option value="desc">En Yeni → En Eski</option>
-        <option value="asc">Sezon Başı → Son</option>
-      </select>
-      <select id="ozel">
-        <option value="all">Tüm Maçlar</option>
-        <option value="cards">4+ Kart Puanı</option>
-        <option value="corners">10+ Korner</option>
-      </select>
-    </div>
-    <table>
-      <thead>
-        <tr><th>#</th><th>Tarih</th><th>Ev Sahibi</th><th>Skor</th><th>Deplasman</th><th>Korner</th><th>Sarı</th><th>Kırmızı</th></tr>
-      </thead>
-      <tbody id="tablo"></tbody>
-    </table>
-  </section>
-
+  <p id="durum">Yükleniyor...</p>
+  <table>
+    <thead>
+      <tr><th>Tarih</th><th>Ev</th><th>Skor</th><th>Deplasman</th><th>Korner</th><th>Sarı</th><th>Kırmızı</th></tr>
+    </thead>
+    <tbody id="tablo"></tbody>
+  </table>
   <script>
-    let maclar = [];
-    const n = v => Number.isFinite(parseFloat(v)) ? parseFloat(v) : 0;
-
-    btnHafta.onclick = () => {
-      btnHafta.classList.add("aktif"); btnTum.classList.remove("aktif");
-      panelHafta.style.display = "block"; panelTum.style.display = "none";
-    };
-    btnTum.onclick = () => {
-      btnTum.classList.add("aktif"); btnHafta.classList.remove("aktif");
-      panelTum.style.display = "block"; panelHafta.style.display = "none";
-    };
-
-    function haftaCiz(fikstur, oynananlar) {
-      if (Array.isArray(fikstur) && fikstur.length) {
-        const ilkHafta = fikstur[0].matchday;
-        const liste = ilkHafta ? fikstur.filter(m => m.matchday === ilkHafta) : fikstur.slice(0, 10);
-        haftaBaslik.textContent = ilkHafta ? `Haftanın Maçları (Hafta ${ilkHafta})` : "Haftanın Maçları";
-        haftaMaclari.innerHTML = liste.map(m => {
-          const tarih = m.utcDate ? new Date(m.utcDate).toLocaleString("tr-TR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
-          return `<div class="mac-kart"><strong>${m.home}</strong> vs <strong>${m.away}</strong><br><span style="color:#64748b">${tarih}</span></div>`;
-        }).join("");
-        return;
-      }
-      const sonHafta = oynananlar.slice(-10).reverse();
-      haftaBaslik.textContent = "Haftanın Maçları (Son 10 Oynanan)";
-      haftaMaclari.innerHTML = sonHafta.map(m => `<div class="mac-kart"><strong>${m.home}</strong> ${m.score || "-"} <strong>${m.away}</strong><br><span style="color:#64748b">${m.date || ""}</span></div>`).join("");
-    }
-
-    function ciz() {
-      const q = arama.value.toLowerCase().trim(), t = takim.value, o = ozel.value;
-      let liste = maclar.filter(m => {
-        const h = m.home || "", a = m.away || "";
-        if (q && !h.toLowerCase().includes(q) && !a.toLowerCase().includes(q)) return false;
-        if (t && h !== t && a !== t) return false;
-        if (o === "cards" && (n(m.home_yellow)+n(m.away_yellow)+(n(m.home_red)+n(m.away_red))*2) < 4) return false;
-        if (o === "corners" && (n(m.home_corners)+n(m.away_corners)) < 10) return false;
-        return true;
-      });
-      if (siralama.value === "desc") liste = liste.slice().reverse();
-      tablo.innerHTML = liste.map((m, i) => `<tr><td>${m.id ?? i+1}</td><td>${m.date||"-"}</td><td>${m.home||"-"}</td><td><strong>${m.score||"-"}</strong></td><td>${m.away||"-"}</td><td>${m.home_corners||"-"}-${m.away_corners||"-"}</td><td>${m.home_yellow||"-"}-${m.away_yellow||"-"}</td><td>${m.home_red||"-"}-${m.away_red||"-"}</td></tr>`).join("");
-    }
-
-    fetch("./stats.json?v=" + Date.now())
-      .then(r => r.json())
+    fetch("./stats.json?t=" + Date.now())
+      .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
       .then(d => {
-        maclar = Array.isArray(d.matches) ? d.matches : [];
-        meta.textContent = `Oynanan maç: ${maclar.length}`;
-        const set = new Set(maclar.flatMap(m => [m.home, m.away]).filter(Boolean));
-        [...set].sort().forEach(x => takim.innerHTML += `<option value="${x}">${x}</option>`);
-        haftaCiz(d.upcoming_fixtures, maclar);
-        ciz();
+        const list = Array.isArray(d.matches) ? d.matches.slice().reverse() : [];
+        document.getElementById("durum").textContent = "Maç sayısı: " + list.length;
+        document.getElementById("tablo").innerHTML = list.map(m =>
+          `<tr><td>${m.date||"-"}</td><td>${m.home||"-"}</td><td>${m.score||"-"}</td><td>${m.away||"-"}</td><td>${m.home_corners||"-"}-${m.away_corners||"-"}</td><td>${m.home_yellow||"-"}-${m.away_yellow||"-"}</td><td>${m.home_red||"-"}-${m.away_red||"-"}</td></tr>`
+        ).join("");
+      })
+      .catch(e => {
+        document.getElementById("durum").textContent = "Hata: " + e.message;
       });
-
-    [arama, takim, siralama, ozel].forEach(e => { e.addEventListener("input", ciz); e.addEventListener("change", ciz); });
   </script>
 </body>
 </html>
