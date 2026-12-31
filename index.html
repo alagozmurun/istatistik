@@ -6,6 +6,9 @@
   <title>Premier Lig İstatistik</title>
   <style>
     body { font-family: system-ui, sans-serif; max-width: 980px; margin: 2rem auto; padding: 0 1rem; }
+    .hafta-kutu { background: #f3f7ff; border: 1px solid #c7dafc; border-radius: 10px; padding: 14px 16px; margin: 16px 0; }
+    .hafta-liste { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; margin-top: 10px; }
+    .mac-kart { background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 10px; font-size: 13px; }
     .filtreler { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0; }
     input, select { padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 6px; }
     table { width: 100%; border-collapse: collapse; }
@@ -16,6 +19,12 @@
 <body>
   <h1>Premier Lig — Sezonun Tüm Oynanan Maçları</h1>
   <p id="meta">Yükleniyor...</p>
+
+  <section class="hafta-kutu">
+    <strong id="hafta-baslik">Haftanın Maçları</strong>
+    <div class="hafta-liste" id="hafta-maclari"></div>
+  </section>
+
   <div class="filtreler">
     <input id="arama" type="text" placeholder="Takım ara..." />
     <select id="takim"><option value="">Tüm Takımlar</option></select>
@@ -38,6 +47,25 @@
   <script>
     let maclar = [];
     const n = v => Number.isFinite(parseFloat(v)) ? parseFloat(v) : 0;
+
+    function haftaCiz(fikstur, oynananlar) {
+      if (Array.isArray(fikstur) && fikstur.length) {
+        const ilkHafta = fikstur[0].matchday;
+        const liste = ilkHafta ? fikstur.filter(m => m.matchday === ilkHafta) : fikstur.slice(0, 10);
+        haftaBaslik.textContent = ilkHafta ? `Haftanın Maçları (Hafta ${ilkHafta})` : "Haftanın Maçları";
+        haftaMaclari.innerHTML = liste.map(m => {
+          const tarih = m.utcDate ? new Date(m.utcDate).toLocaleString("tr-TR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
+          return `<div class="mac-kart"><strong>${m.home}</strong> vs <strong>${m.away}</strong><br><span style="color:#64748b">${tarih}</span></div>`;
+        }).join("");
+        return;
+      }
+      const sonHafta = oynananlar.slice(-10).reverse();
+      haftaBaslik.textContent = "Haftanın Maçları (Son 10 Oynanan)";
+      haftaMaclari.innerHTML = sonHafta.length
+        ? sonHafta.map(m => `<div class="mac-kart"><strong>${m.home}</strong> ${m.score || "-"} <strong>${m.away}</strong><br><span style="color:#64748b">${m.date || ""}</span></div>`).join("")
+        : `<div class="mac-kart">Maç verisi bekleniyor.</div>`;
+    }
+
     function ciz() {
       const q = arama.value.toLowerCase().trim(), t = takim.value, o = ozel.value;
       let liste = maclar.filter(m => {
@@ -51,6 +79,7 @@
       if (siralama.value === "desc") liste = liste.slice().reverse();
       tablo.innerHTML = liste.map((m, i) => `<tr><td>${m.id ?? i+1}</td><td>${m.date||"-"}</td><td>${m.home||"-"}</td><td><strong>${m.score||"-"}</strong></td><td>${m.away||"-"}</td><td>${m.home_corners||"-"}-${m.away_corners||"-"}</td><td>${m.home_yellow||"-"}-${m.away_yellow||"-"}</td><td>${m.home_red||"-"}-${m.away_red||"-"}</td></tr>`).join("");
     }
+
     fetch("./stats.json?v=" + Date.now())
       .then(r => r.json())
       .then(d => {
@@ -58,6 +87,7 @@
         meta.textContent = `Oynanan maç: ${maclar.length}`;
         const set = new Set(maclar.flatMap(m => [m.home, m.away]).filter(Boolean));
         [...set].sort().forEach(x => takim.innerHTML += `<option value="${x}">${x}</option>`);
+        haftaCiz(d.upcoming_fixtures, maclar);
         ciz();
       })
       .catch(err => {
