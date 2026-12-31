@@ -1076,3 +1076,127 @@
         <td><b>${m.mu.toFixed(2)}</b></td>` +
         tur.sinir.map(s => `<td>%${(ustIhtimali(m.mu, s, 0) * 100).toFixed(1)}</td>`).join("") +
         `<td><button>Detaylı
+<script>
+(function () {
+  const KOK = "https://raw.githubusercontent.com/oladeeayo/open-matchday/master/data/";
+  const LIGLER = {
+    "Premier Lig": "ENG_1_premier%2Dleague", "La Liga": "ESP_1_la-liga",
+    "Serie A": "ITA_1_serie-a", "Bundesliga": "GER_1_bundesliga", "Süper Lig": "TUR_1_super-lig"
+  };
+
+  const btn = document.createElement("button");
+  btn.textContent = "Neden Tutmadı";
+  document.querySelector("nav").append(btn);
+  const bolum = document.createElement("section");
+  bolum.hidden = true;
+  bolum.innerHTML = `<h2>Beklentinin altında kalan maçlar</h2><p></p><div></div>`;
+  al("analiz").after(bolum);
+  const durum = bolum.querySelector("p"), liste = bolum.querySelector("div");
+
+  const eskiSekme = sekmeAc;
+  sekmeAc = function (ad) {
+    eskiSekme(ad);
+    bolum.hidden = true;
+    btn.classList.remove("secili");
+  };
+
+  const bol = s => s.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(h => h.replace(/^"|"$/g, "").trim());
+  const say = (m, t, ad) => {
+    const k = Object.keys(m).find(k =>
+      k.startsWith(t + "_") && k.includes(ad) && !/_(1h|2h|ht)/.test(k));
+    return k ? m[k] : "";
+  };
+  const toplam = (m, ad) => {
+    const a = say(m, "home", ad), b = say(m, "away", ad);
+    return dolu(a) && dolu(b) ? Number(a) + Number(b) : null;
+  };
+  const kartT = m => toplam(m, "yellow") === null ? null : toplam(m, "yellow") + (toplam(m, "red") || 0);
+
+  const TURLER = [
+    { ad: "korner", esik: 0.5, fark: 2, baski: "shots", baskiAdi: "şut",
+      deger: (m, t) => say(m, t, "corner") },
+    { ad: "kart", esik: 0.3, fark: 1.5, baski: "fouls", baskiAdi: "faul",
+      deger: (m, t) => dolu(say(m, t, "yellow"))
+        ? topla(say(m, t, "yellow"), say(m, t, "red")) : "" }
+  ];
+
+  function nedenler(m, tur, hepsi) {
+    const sonuc = [];
+    const degerler = hepsi.map(x => toplam(x, tur.baski)).filter(v => v !== null);
+    const buMac = toplam(m, tur.baski);
+    if (buMac !== null && degerler.length && buMac < ortalama(degerler) * 0.85)
+      sonuc.push(`${tur.baskiAdi} sayısı düşük kaldı (${buMac}, lig ortalaması ${ortalama(degerler).toFixed(1)}).`);
+    if (dolu(m.ht_home) && dolu(m.ht_away) && Math.abs(m.ht_home - m.ht_away) >= 2)
+      sonuc.push(`İlk yarı ${m.ht_home}-${m.ht_away} bitti; maç erken koptuğu için tempo düşmüş olabilir.`);
+    if (tur.ad === "korner" && toplam(m, "red") > 0)
+      sonuc.push("Kırmızı kart oyunun dengesini değiştirmiş olabilir.");
+    if (!sonuc.length)
+      sonuc.push("Eldeki verilerde belirgin bir neden yok; büyük ihtimalle normal dalgalanma.");
+    return sonuc;
+  }
+
+  async function ligIncele(lig, klasor) {
+    const r = await fetch(KOK + klasor + "/results_2627.csv");
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const [ilk, ...satirlar] = (await r.text()).trim().split(/\r?\n/);
+    const basliklar = bol(ilk);
+    const hepsi = satirlar.map(s => {
+      const h = bol(s);
+      return Object.fromEntries(basliklar.map((b, i) => [b, h[i]]));
+    }).sort((a, b) => a.date.localeCompare(b.date));
+
+    const bulunan = [];
+    for (const tur of TURLER) {
+      const tam = hepsi.filter(m => dolu(tur.deger(m, "home")) && dolu(tur.deger(m, "away")));
+      if (!tam.length) continue;
+      const sinir = new Date(tam[tam.length - 1].date);
+      sinir.setDate(sinir.getDate() - 21);
+      const modeller = {};
+      const cevir = m => ({
+        date: m.date, home: tur.ad + " " + m.home, away: tur.ad + " " + m.away,
+        home_corners: tur.deger(m, "home"), away_corners: tur.deger(m, "away")
+      });
+
+      tam.filter(m => new Date(m.date) >= sinir).forEach(m => {
+        const once = tam.filter(x => x.date < m.date);
+        if (once.length < 60) return;
+        modeller[m.date] ??= modelKur(once.map(cevir));
+        const model = modeller[m.date];
+        const x = model.tahmin(tur.ad + " " + m.home, tur.ad + " " + m.away), mu = x.ev + x.dep;
+        const ligOrt = ortalama(once.map(o => toplamKorner(cevir(o))));
+        const gercek = toplamKorner(cevir(m));
+        if (mu < ligOrt + tur.esik || gercek > mu - tur.fark) return;
+        bulunan.push({ lig, m, tur, mu, gercek,
+          ihtimal: (1 - ustIhtimali(mu, gercek, model.alfa)) * 100,
+          neden: nedenler(m, tur, once) });
+      });
+    }
+    return bulunan;
+  }
+
+  async function ciz() {
+    durum.textContent = "İnceleniyor...";
+    liste.innerHTML = "";
+    const adlar = Object.keys(LIGLER);
+    const cevaplar = await Promise.allSettled(adlar.map(a => ligIncele(a, LIGLER[a])));
+    const hepsi = [], hata = [];
+    cevaplar.forEach((c, i) => c.status === "fulfilled"
+      ? hepsi.push(...c.value) : hata.push(`${adlar[i]} alınamadı (${c.reason.message})`));
+
+    hepsi.sort((a, b) => b.m.date.localeCompare(a.m.date));
+    durum.textContent = `${hepsi.length} maç bulundu. ${hata.join(". ")}`;
+    liste.innerHTML = hepsi.map(k =>
+      `<h4>${k.m.date} | ${k.lig} | ${k.m.home} ${k.m.ft_home}-${k.m.ft_away} ${k.m.away}</h4>
+       <p>Beklenen ${k.tur.ad}: <b>${k.mu.toFixed(1)}</b>, gerçekleşen: <b>${k.gercek}</b>.
+       Modele göre bu kadar ya da daha az olma ihtimali %${k.ihtimal.toFixed(0)}.</p>
+       <ul>${k.neden.map(n => `<li>${n}</li>`).join("")}</ul>`).join("");
+  }
+
+  btn.onclick = () => {
+    sekmeAc("yok");
+    bolum.hidden = false;
+    btn.classList.add("secili");
+    ciz();
+  };
+})();
+</script>
