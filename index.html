@@ -12,7 +12,7 @@
     .karsilastir > div { flex: 1 1 320px; overflow-x: auto; }
     .filtreler input { width: 70px; }
     .tablo-kutu { overflow-x: auto; }
-    nav button { padding: 8px 16px; cursor: pointer; }
+    button { padding: 8px 16px; cursor: pointer; }
     nav button.secili { font-weight: bold; border-bottom: 3px solid #37003c; }
   </style>
 </head>
@@ -34,9 +34,7 @@
     <p id="durum">Yükleniyor...</p>
     <div class="tablo-kutu">
       <table>
-        <thead>
-          <tr><th>Tarih</th><th>Ev</th><th>Skor</th><th>Deplasman</th><th>Korner</th><th>Sarı</th><th>Kırmızı</th></tr>
-        </thead>
+        <thead><tr><th>Tarih</th><th>Ev</th><th>Skor</th><th>Deplasman</th><th>Korner</th><th>Sarı</th><th>Kırmızı</th></tr></thead>
         <tbody id="tablo"></tbody>
       </table>
     </div>
@@ -61,10 +59,14 @@
       </div>
     </div>
     <div id="ihtimal" class="tablo-kutu"></div>
+    <h3>Başarı testi</h3>
+    <button id="test-btn">Modeli test et</button>
+    <div id="test" class="tablo-kutu"></div>
   </section>
 
   <script>
     const FIKSTUR = "https://raw.githubusercontent.com/openfootball/football.json/master/2026-27/en.1.json";
+    const SINIRLAR = [9.5, 10.5, 11.5];
     const al = id => document.getElementById(id);
     let maclar = [];
     let takimlar = [];
@@ -73,9 +75,117 @@
     const topla = (...d) => d.reduce((t, v) => t + (Number(v) || 0), 0);
     const dolu = v => v !== null && v !== undefined && v !== "";
     const ortalama = d => d.reduce((t, v) => t + v, 0) / d.length;
+    const toplamKorner = m => Number(m.home_corners) + Number(m.away_corners);
+    const kornerli = () => maclar.filter(m => dolu(m.home_corners) && dolu(m.away_corners));
     const kornerSay = (m, taraf) => topla(m[taraf + "_corners"]);
     const kartSay = (m, taraf) => topla(m[taraf + "_yellow"], m[taraf + "_red"]);
 
+    // 30/12/2026 ya da 2026-12-30 biçimini sıralanabilir hale getirir
+    function tarihAnahtari(t) {
+      const p = String(t || "").match(/^(\d{1,2})[\/.](\d{1,2})[\/.](\d{4})/);
+      return p ? `${p[3]}-${p[2].padStart(2, "0")}-${p[1].padStart(2, "0")}` : String(t || "");
+    }
+
+    // ---------- MODEL ----------
+    // liste: eskiden yeniye sıralı maçlar
+    function modelKur(liste) {
+      const evOrt = ortalama(liste.map(m => Number(m.home_corners)));
+      const depOrt = ortalama(liste.map(m => Number(m.away_corners)));
+      const genel = (evOrt + depOrt) / 2;
+      const K = 5; // az maçı olan takımı lig ortalamasına yaklaştırır
+      const hucum = {}, savunma = {};
+      const h = t => hucum[t] ?? 1, s = t => savunma[t] ?? 1;
+
+      // Her maç iki takım için birer kayıt; yeni maçların ağırlığı daha fazla
+      const kayit = [];
+      liste.forEach((m, i) => {
+        const w = Math.pow(0.5, (liste.length - 1 - i) / 100);
+        kayit.push({ t: m.home, r: m.away, attigi: Number(m.home_corners), taban: evOrt, w });
+        kayit.push({ t: m.away, r: m.home, attigi: Number(m.away_corners), taban: depOrt, w });
+      });
+
+      // Rakip gücünü hesaba katmak için değerler tekrar tekrar güncellenir
+      for (let tur = 0; tur < 20; tur++) {
+        for (const [deger, diger, anahtarAd, rakipAd] of
+             [[hucum, s, "t", "r"], [savunma, h, "r", "t"]]) {
+          const pay = {}, payda = {};
+          kayit.forEach(k => {
+            const takim = k[anahtarAd];
+            pay[takim] = (pay[takim] || 0) + k.w * k.attigi;
+            payda[takim] = (payda[takim] || 0) + k.w * k.taban * diger(k[rakipAd]);
+          });
+          for (const t in pay) deger[t] = (pay[t] + K * genel) / (payda[t] + K * genel);
+        }
+      }
+
+      const tahmin = (ev, dep) => ({
+        ev: evOrt * h(ev) * s(dep),
+        dep: depOrt * h(dep) * s(ev)
+      });
+
+      // Kornerdeki dalgalanma (0 ise Poisson)
+      let fark = 0, kare = 0;
+      liste.forEach(m => {
+        const x = tahmin(m.home, m.away), mu = x.ev + x.dep;
+        fark += (toplamKorner(m) - mu) ** 2 - mu;
+        kare += mu * mu;
+      });
+      const alfa = Math.max(0, fark / kare);
+
+      return { tahmin, alfa, h, s };
+    }
+
+    // Toplam kornerin sınırdan fazla olma ihtimali (0-1 arası)
+    function ustIhtimali(mu, sinir, alfa) {
+      const r = 1 / alfa;
+      let terim = alfa > 0 ? Math.pow(r / (r + mu), r) : Math.exp(-mu);
+      let altToplam = terim;
+      for (let k = 1; k <= Math.floor(sinir); k++) {
+        terim *= alfa > 0 ? (k - 1 + r) / k * mu / (r + mu) : mu / k;
+        altToplam += terim;
+      }
+      return 1 - altToplam;
+    }
+
+    function testEt() {
+      const liste = kornerli().slice().reverse();
+      const hata = SINIRLAR.map(() => ({ model: 0, baz: 0, dogru: 0 }));
+      let n = 0, modelFark = 0, bazFark = 0;
+
+      liste.forEach(m => {
+        // yalnızca bu maçtan önceki günlerin verisi kullanılır
+        const once = liste.filter(x => tarihAnahtari(x.date) < tarihAnahtari(m.date));
+        if (once.length < 60) return;
+        const model = modelKur(once);
+        const x = model.tahmin(m.home, m.away), mu = x.ev + x.dep;
+        const gercek = toplamKorner(m);
+        n++;
+        modelFark += Math.abs(gercek - mu);
+        bazFark += Math.abs(gercek - ortalama(once.map(toplamKorner)));
+        SINIRLAR.forEach((sinir, i) => {
+          const p = ustIhtimali(mu, sinir, model.alfa);
+          const bazP = once.filter(o => toplamKorner(o) > sinir).length / once.length;
+          const sonuc = gercek > sinir ? 1 : 0;
+          hata[i].model += (p - sonuc) ** 2;
+          hata[i].baz += (bazP - sonuc) ** 2;
+          if ((p > 0.5) === (sonuc === 1)) hata[i].dogru++;
+        });
+      });
+
+      if (!n) { al("test").textContent = "Test için en az 60 eski maç gerekli."; return; }
+
+      al("test").innerHTML =
+        `<p>${n} maç test edildi. Ortalama sapma: model <b>${(modelFark / n).toFixed(2)}</b> korner,
+         lig ortalaması <b>${(bazFark / n).toFixed(2)}</b> korner.</p>
+         <table><tr><th>Sınır</th><th>Doğru tahmin</th><th>Model hatası</th><th>Lig ort. hatası</th><th>Sonuç</th></tr>` +
+        SINIRLAR.map((sinir, i) =>
+          `<tr><td>${sinir} üst</td><td>%${(hata[i].dogru / n * 100).toFixed(1)}</td>
+           <td>${(hata[i].model / n).toFixed(3)}</td><td>${(hata[i].baz / n).toFixed(3)}</td>
+           <td>${hata[i].model < hata[i].baz ? "Model daha iyi" : "Model daha iyi değil"}</td></tr>`).join("") +
+        `</table><p>Hata değeri küçük olan daha başarılıdır.</p>`;
+    }
+
+    // ---------- ANALİZ ----------
     function ortalamaTablosu(ad, takim, hepsi, say) {
       const satir = (baslik, liste) => {
         const n = liste.length;
@@ -91,6 +201,7 @@
       return `<table><tr><th>${ad}</th><th>Maç</th><th>Attığı</th><th>Yediği</th><th>Toplam</th></tr>` +
         satir("İç saha", hepsi.filter(m => m.home === takim)) +
         satir("Deplasman", hepsi.filter(m => m.away === takim)) +
+        satir("Son 5 maç", hepsi.slice(0, 5)) +
         satir("Genel", hepsi) + `</table>`;
     }
 
@@ -104,17 +215,6 @@
         ortalamaTablosu("Kart", takim,
           oynadigi.filter(m => dolu(m.home_yellow) && dolu(m.away_yellow)), kartSay);
     }
-
-    function ustIhtimali(beklenen, sinir) {
-      let terim = Math.exp(-beklenen), altToplam = terim;
-      for (let k = 1; k <= Math.floor(sinir); k++) {
-        terim *= beklenen / k;
-        altToplam += terim;
-      }
-      return (1 - altToplam) * 100;
-    }
-
-    const toplamKorner = m => Number(m.home_corners) + Number(m.away_corners);
 
     function oran(liste, sinir) {
       const tutan = liste.filter(m => toplamKorner(m) > sinir).length;
@@ -134,39 +234,28 @@
       if (!t1 || !t2) { kutu.textContent = ""; return; }
       if (t1 === t2) { kutu.textContent = "İki farklı takım seç."; return; }
 
-      const tam = maclar.filter(m => dolu(m.home_corners) && dolu(m.away_corners));
+      const tam = kornerli();
       const evde = tam.filter(m => m.home === t1);
       const dep = tam.filter(m => m.away === t2);
       if (!evde.length || !dep.length) { kutu.textContent = "Yeterli maç yok."; return; }
 
-      const evAtti = ortalama(evde.map(m => Number(m.home_corners)));
-      const evYedi = ortalama(evde.map(m => Number(m.away_corners)));
-      const depAtti = ortalama(dep.map(m => Number(m.away_corners)));
-      const depYedi = ortalama(dep.map(m => Number(m.home_corners)));
+      const model = modelKur(tam.slice().reverse());
+      const x = model.tahmin(t1, t2), mu = x.ev + x.dep;
 
-      const evBeklenen = (evAtti + depYedi) / 2;
-      const depBeklenen = (depAtti + evYedi) / 2;
-      const beklenen = evBeklenen + depBeklenen;
+      const guc = (t, ad, beklenen) =>
+        `<tr><td>${ad}</td><td>${model.h(t).toFixed(2)}</td><td>${model.s(t).toFixed(2)}</td><td>${beklenen.toFixed(2)}</td></tr>`;
 
-      const satirlar = [9.5, 10.5, 11.5].map(sinir =>
+      const satirlar = SINIRLAR.map(sinir =>
         `<tr><td>${sinir} üst</td><td>${oran(evde, sinir)}</td><td>${oran(dep, sinir)}</td>
-         <td>${oran([...evde, ...dep], sinir)}</td>
-         <td>%${ustIhtimali(beklenen, sinir).toFixed(1)}</td></tr>`).join("");
+         <td>%${(ustIhtimali(mu, sinir, model.alfa) * 100).toFixed(1)}</td></tr>`).join("");
 
       kutu.innerHTML =
         `<h3>${t1} - ${t2}</h3>
-         <p>Beklenen toplam korner: <b>${beklenen.toFixed(2)}</b></p>
-         <table>
-           <tr><th>Takım</th><th>Maç</th><th>Attığı</th><th>Yediği</th><th>Bu maçta beklenen</th></tr>
-           <tr><td>${t1} (iç saha)</td><td>${evde.length}</td><td>${evAtti.toFixed(2)}</td>
-             <td>${evYedi.toFixed(2)}</td><td>${evBeklenen.toFixed(2)}</td></tr>
-           <tr><td>${t2} (deplasman)</td><td>${dep.length}</td><td>${depAtti.toFixed(2)}</td>
-             <td>${depYedi.toFixed(2)}</td><td>${depBeklenen.toFixed(2)}</td></tr>
-         </table>
-         <table>
-           <tr><th>Sınır</th><th>${t1} iç saha</th><th>${t2} deplasman</th><th>İkisi birlikte</th><th>Model tahmini</th></tr>
-           ${satirlar}
-         </table>` +
+         <p>Beklenen toplam korner: <b>${mu.toFixed(2)}</b></p>
+         <table><tr><th>Takım</th><th>Hücum gücü</th><th>Rakibe verdiği</th><th>Beklenen korner</th></tr>
+           ${guc(t1, t1, x.ev)}${guc(t2, t2, x.dep)}</table>
+         <p>1.00 lig ortalamasıdır.</p>
+         <table><tr><th>Sınır</th><th>${t1} iç saha</th><th>${t2} deplasman</th><th>Model tahmini</th></tr>${satirlar}</table>` +
         macTablosu(`${t1} iç saha maçları`, evde) +
         macTablosu(`${t2} deplasman maçları`, dep);
     }
@@ -177,6 +266,7 @@
       ihtimalHesapla();
     }
 
+    // ---------- LİSTE, SEKMELER, FİKSTÜR ----------
     function goster() {
       const takim = al("takim").value;
       const secilen = maclar.filter(m =>
@@ -246,11 +336,13 @@
     }
 
     ["istatistik", "hafta", "analiz"].forEach(s => al("btn-" + s).onclick = () => sekmeAc(s));
+    al("test-btn").onclick = testEt;
 
     fetch("./stats.json?t=" + Date.now())
       .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
       .then(d => {
-        maclar = Array.isArray(d.matches) ? d.matches.slice().reverse() : [];
+        maclar = (Array.isArray(d.matches) ? d.matches.slice() : [])
+          .sort((a, b) => tarihAnahtari(b.date).localeCompare(tarihAnahtari(a.date)));
         takimlar = [...new Set(maclar.flatMap(m => [m.home, m.away]).filter(Boolean))].sort();
         takimlar.forEach(t => ["takim", "takim1", "takim2"].forEach(id => al(id).add(new Option(t, t))));
         ["takim", "korner", "kart"].forEach(id => al(id).addEventListener("input", goster));
