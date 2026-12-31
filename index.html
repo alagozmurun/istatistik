@@ -1075,7 +1075,28 @@
       tr.innerHTML = `<td>${i + 1}</td><td>${m.lig}</td><td>${m.date}</td><td>${m.home} - ${m.away}</td>
         <td><b>${m.mu.toFixed(2)}</b></td>` +
         tur.sinir.map(s => `<td>%${(ustIhtimali(m.mu, s, 0) * 100).toFixed(1)}</td>`).join("") +
-        `<td><button>Detaylı
+        `<td><button>Detaylı analiz</button></td>`;
+
+      const detaySatiri = tablo.insertRow();
+      detaySatiri.hidden = true;
+      const hucre = detaySatiri.insertCell();
+      hucre.colSpan = tr.cells.length;
+      tr.querySelector("button").onclick = () => {
+        if (!hucre.innerHTML) hucre.innerHTML = detay(m, tur);
+        detaySatiri.hidden = !detaySatiri.hidden;
+      };
+    });
+  }
+
+  bolum.querySelectorAll("[data-tur]").forEach(b => b.onclick = () => ciz(b.dataset.tur));
+  btn.onclick = () => {
+    sekmeAc("yok");
+    bolum.hidden = false;
+    btn.classList.add("secili");
+    ciz("korner");
+  };
+})();
+</script>
 <script>
 (function () {
   const KOK = "https://raw.githubusercontent.com/oladeeayo/open-matchday/master/data/";
