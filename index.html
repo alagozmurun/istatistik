@@ -8,13 +8,28 @@
     body { font-family: system-ui, sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; }
     table { width: 100%; border-collapse: collapse; margin-top: 12px; }
     th, td { border-bottom: 1px solid #ddd; padding: 8px; text-align: left; font-size: 14px; }
-    .filtreler { display: flex; flex-wrap: wrap; gap: 12px; }
+    .filtreler, .karsilastir { display: flex; flex-wrap: wrap; gap: 12px; }
+    .karsilastir > div { flex: 1 1 320px; overflow-x: auto; }
     .filtreler input { width: 70px; }
     .tablo-kutu { overflow-x: auto; }
   </style>
 </head>
 <body>
   <h1>Premier Lig İstatistik</h1>
+
+  <h2>Takım ortalamaları</h2>
+  <div class="karsilastir">
+    <div>
+      <label>Takım 1: <select id="takim1"><option value="">Seç</option></select></label>
+      <div id="sonuc1"></div>
+    </div>
+    <div>
+      <label>Takım 2: <select id="takim2"><option value="">Seç</option></select></label>
+      <div id="sonuc2"></div>
+    </div>
+  </div>
+
+  <h2>Maç listesi</h2>
   <div class="filtreler">
     <label>Takım: <select id="takim"><option value="">Tüm takımlar</option></select></label>
     <label>Toplam korner en az: <input type="number" id="korner" min="0"></label>
@@ -29,13 +44,52 @@
       <tbody id="tablo"></tbody>
     </table>
   </div>
+
   <script>
     const al = id => document.getElementById(id);
     let maclar = [];
 
-    // 0 değeri "-" olarak görünmesin diye ?? kullanılıyor
     const yaz = v => v ?? "-";
     const topla = (...d) => d.reduce((t, v) => t + (Number(v) || 0), 0);
+    const dolu = v => v !== null && v !== undefined && v !== "";
+
+    // taraf: "home" ya da "away"
+    const kornerSay = (m, taraf) => topla(m[taraf + "_corners"]);
+    const kartSay = (m, taraf) => topla(m[taraf + "_yellow"], m[taraf + "_red"]);
+
+    function ortalamaTablosu(ad, takim, hepsi, say) {
+      const satir = (baslik, liste) => {
+        const n = liste.length;
+        let kendi = 0, rakip = 0;
+        liste.forEach(m => {
+          const evde = m.home === takim;
+          kendi += say(m, evde ? "home" : "away");
+          rakip += say(m, evde ? "away" : "home");
+        });
+        const ort = t => n ? (t / n).toFixed(2) : "-";
+        return `<tr><td>${baslik}</td><td>${n}</td><td>${ort(kendi)}</td><td>${ort(rakip)}</td><td>${ort(kendi + rakip)}</td></tr>`;
+      };
+
+      return `<table><tr><th>${ad}</th><th>Maç</th><th>Kendi</th><th>Rakip</th><th>Toplam</th></tr>` +
+        satir("İç saha", hepsi.filter(m => m.home === takim)) +
+        satir("Deplasman", hepsi.filter(m => m.away === takim)) +
+        satir("Genel", hepsi) +
+        `</table>`;
+    }
+
+    function takimOzeti(secimId, sonucId) {
+      const takim = al(secimId).value;
+      if (!takim) { al(sonucId).innerHTML = ""; return; }
+
+      const oynadigi = maclar.filter(m => m.home === takim || m.away === takim);
+      // bilgisi eksik maçlar ortalamaya katılmaz
+      const kornerli = oynadigi.filter(m => dolu(m.home_corners) && dolu(m.away_corners));
+      const kartli = oynadigi.filter(m => dolu(m.home_yellow) && dolu(m.away_yellow));
+
+      al(sonucId).innerHTML =
+        ortalamaTablosu("Korner", takim, kornerli, kornerSay) +
+        ortalamaTablosu("Kart", takim, kartli, kartSay);
+    }
 
     function goster() {
       const takim = al("takim").value;
@@ -59,8 +113,10 @@
       .then(d => {
         maclar = Array.isArray(d.matches) ? d.matches.slice().reverse() : [];
         const takimlar = [...new Set(maclar.flatMap(m => [m.home, m.away]).filter(Boolean))].sort();
-        takimlar.forEach(t => al("takim").add(new Option(t, t)));
+        takimlar.forEach(t => ["takim", "takim1", "takim2"].forEach(id => al(id).add(new Option(t, t))));
         ["takim", "korner", "kart"].forEach(id => al(id).addEventListener("input", goster));
+        al("takim1").addEventListener("change", () => takimOzeti("takim1", "sonuc1"));
+        al("takim2").addEventListener("change", () => takimOzeti("takim2", "sonuc2"));
         goster();
       })
       .catch(e => {
