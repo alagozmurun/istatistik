@@ -2582,3 +2582,1388 @@
   });
 })();
 </script>
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <script>
+(function () {
+  const LIGLER = {
+    en: ["Premier Lig", "ENG_1_premier-league"],
+    es: ["La Liga", "ESP_1_la-liga"],
+    it: ["Serie A", "ITA_1_serie-a"],
+    de: ["Bundesliga", "GER_1_bundesliga"],
+    tr: ["Süper Lig", "TUR_1_super-lig"]
+  };
+  const istek = new URLSearchParams(location.search).get("lig");
+  const lig = LIGLER[istek] ? istek : "en";
+  const KOK = "https://raw.githubusercontent.com/oladeeayo/open-matchday/master/data/";
+  const asil = window.fetch.bind(window);
+
+  const bol = s => s.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(h => h.replace(/^"|"$/g, "").trim());
+
+  function csvOku(dosya) {
+    return asil(KOK + LIGLER[lig][1] + "/" + dosya + "_2627.csv?t=" + Date.now())
+      .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.text(); })
+      .then(metin => {
+        const [ilk, ...satirlar] = metin.trim().split(/\r?\n/);
+        const basliklar = bol(ilk);
+        return satirlar.map(s => {
+          const h = bol(s);
+          return Object.fromEntries(basliklar.map((b, i) => [b, h[i]]));
+        });
+      });
+  }
+
+  function al_(m, taraf, ad) {
+    const k = Object.keys(m).find(k =>
+      k.startsWith(taraf + "_") && k.includes(ad) && !/_(1h|2h|ht)/.test(k));
+    return k ? m[k] : "";
+  }
+
+  const cevir = m => ({
+    date: m.date, home: m.home, away: m.away, score: m.ft_home + "-" + m.ft_away,
+    home_corners: al_(m, "home", "corner"), away_corners: al_(m, "away", "corner"),
+    home_yellow: al_(m, "home", "yellow"), away_yellow: al_(m, "away", "yellow"),
+    home_red: al_(m, "home", "red"), away_red: al_(m, "away", "red")
+  });
+
+  const yanit = veri => new Response(JSON.stringify(veri));
+
+  // Premier Lig dışındaki liglerde veriler internetten alınır
+  window.fetch = function (adres, ayar) {
+    const a = String(adres);
+    if (lig === "en") return asil(adres, ayar);
+    if (a.includes("stats.json"))
+      return csvOku("results").then(l => yanit({ matches: l.map(cevir) }));
+    if (a.includes("openfootball"))
+      return csvOku("fixtures").then(l => yanit({
+        matches: l.map(m => ({ date: m.date, time: m.time, team1: m.home, team2: m.away }))
+      }));
+    return asil(a.replace("ENG_1_premier-league", LIGLER[lig][1]), ayar);
+  };
+
+  document.addEventListener("DOMContentLoaded", () => {
+    const menu = document.createElement("p");
+    menu.innerHTML = Object.entries(LIGLER).map(([kod, [ad]]) =>
+      `<a href="?lig=${kod}" style="margin-right:16px;${kod === lig ? "font-weight:bold" : ""}">${ad}</a>`
+    ).join("");
+    const baslik = document.querySelector("h1");
+    baslik.textContent = LIGLER[lig][0] + " İstatistik";
+    baslik.after(menu);
+  });
+})();
+</script>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Premier Lig</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+    th, td { border-bottom: 1px solid #ddd; padding: 8px; text-align: left; font-size: 14px; }
+    .filtreler, .karsilastir, nav { display: flex; flex-wrap: wrap; gap: 12px; }
+    .karsilastir > div { flex: 1 1 320px; overflow-x: auto; }
+    .filtreler input { width: 70px; }
+    .tablo-kutu { overflow-x: auto; }
+    button { padding: 8px 16px; cursor: pointer; }
+    nav button.secili { font-weight: bold; border-bottom: 3px solid #37003c; }
+  </style>
+</head>
+<body>
+  <h1>Premier Lig İstatistik</h1>
+  <nav>
+    <button id="btn-istatistik" class="secili">İstatistik</button>
+    <button id="btn-hafta">Haftanın Maçları</button>
+    <button id="btn-analiz">Detaylı Analiz</button>
+  </nav>
+
+  <section id="istatistik">
+    <h2>Maç listesi</h2>
+    <div class="filtreler">
+      <label>Takım: <select id="takim"><option value="">Tüm takımlar</option></select></label>
+      <label>Toplam korner en az: <input type="number" id="korner" min="0"></label>
+      <label>Toplam kart en az: <input type="number" id="kart" min="0"></label>
+    </div>
+    <p id="durum">Yükleniyor...</p>
+    <div class="tablo-kutu">
+      <table>
+        <thead><tr><th>Tarih</th><th>Ev</th><th>Skor</th><th>Deplasman</th><th>Korner</th><th>Sarı</th><th>Kırmızı</th></tr></thead>
+        <tbody id="tablo"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="hafta" hidden>
+    <h2 id="hafta-baslik">Haftanın Maçları</h2>
+    <p id="hafta-durum">Yükleniyor...</p>
+    <div class="tablo-kutu"><table id="fikstur"></table></div>
+  </section>
+
+  <section id="analiz" hidden>
+    <h2>Detaylı Analiz</h2>
+    <div class="karsilastir">
+      <div>
+        <label>Takım 1 (ev sahibi): <select id="takim1"><option value="">Seç</option></select></label>
+        <div id="sonuc1"></div>
+      </div>
+      <div>
+        <label>Takım 2 (deplasman): <select id="takim2"><option value="">Seç</option></select></label>
+        <div id="sonuc2"></div>
+      </div>
+    </div>
+    <div id="ihtimal" class="tablo-kutu"></div>
+    <h3>Başarı testi</h3>
+    <button id="test-btn">Modeli test et</button>
+    <div id="test" class="tablo-kutu"></div>
+  </section>
+
+  <script>
+    const FIKSTUR = "https://raw.githubusercontent.com/openfootball/football.json/master/2026-27/en.1.json";
+    const SINIRLAR = [9.5, 10.5, 11.5];
+    const al = id => document.getElementById(id);
+    let maclar = [];
+    let takimlar = [];
+
+    const yaz = v => v ?? "-";
+    const topla = (...d) => d.reduce((t, v) => t + (Number(v) || 0), 0);
+    const dolu = v => v !== null && v !== undefined && v !== "";
+    const ortalama = d => d.reduce((t, v) => t + v, 0) / d.length;
+    const toplamKorner = m => Number(m.home_corners) + Number(m.away_corners);
+    const kornerli = () => maclar.filter(m => dolu(m.home_corners) && dolu(m.away_corners));
+    const kornerSay = (m, taraf) => topla(m[taraf + "_corners"]);
+    const kartSay = (m, taraf) => topla(m[taraf + "_yellow"], m[taraf + "_red"]);
+
+    // 30/12/2026 ya da 2026-12-30 biçimini sıralanabilir hale getirir
+    function tarihAnahtari(t) {
+      const p = String(t || "").match(/^(\d{1,2})[\/.](\d{1,2})[\/.](\d{4})/);
+      return p ? `${p[3]}-${p[2].padStart(2, "0")}-${p[1].padStart(2, "0")}` : String(t || "");
+    }
+
+    // ---------- MODEL ----------
+    // liste: eskiden yeniye sıralı maçlar
+    function modelKur(liste) {
+      const evOrt = ortalama(liste.map(m => Number(m.home_corners)));
+      const depOrt = ortalama(liste.map(m => Number(m.away_corners)));
+      const genel = (evOrt + depOrt) / 2;
+      const K = 5; // az maçı olan takımı lig ortalamasına yaklaştırır
+      const hucum = {}, savunma = {};
+      const h = t => hucum[t] ?? 1, s = t => savunma[t] ?? 1;
+
+      // Her maç iki takım için birer kayıt; yeni maçların ağırlığı daha fazla
+      const kayit = [];
+      liste.forEach((m, i) => {
+        const w = Math.pow(0.5, (liste.length - 1 - i) / 100);
+        kayit.push({ t: m.home, r: m.away, attigi: Number(m.home_corners), taban: evOrt, w });
+        kayit.push({ t: m.away, r: m.home, attigi: Number(m.away_corners), taban: depOrt, w });
+      });
+
+      // Rakip gücünü hesaba katmak için değerler tekrar tekrar güncellenir
+      for (let tur = 0; tur < 20; tur++) {
+        for (const [deger, diger, anahtarAd, rakipAd] of
+             [[hucum, s, "t", "r"], [savunma, h, "r", "t"]]) {
+          const pay = {}, payda = {};
+          kayit.forEach(k => {
+            const takim = k[anahtarAd];
+            pay[takim] = (pay[takim] || 0) + k.w * k.attigi;
+            payda[takim] = (payda[takim] || 0) + k.w * k.taban * diger(k[rakipAd]);
+          });
+          for (const t in pay) deger[t] = (pay[t] + K * genel) / (payda[t] + K * genel);
+        }
+      }
+
+      const tahmin = (ev, dep) => ({
+        ev: evOrt * h(ev) * s(dep),
+        dep: depOrt * h(dep) * s(ev)
+      });
+
+      // Kornerdeki dalgalanma (0 ise Poisson)
+      let fark = 0, kare = 0;
+      liste.forEach(m => {
+        const x = tahmin(m.home, m.away), mu = x.ev + x.dep;
+        fark += (toplamKorner(m) - mu) ** 2 - mu;
+        kare += mu * mu;
+      });
+      const alfa = Math.max(0, fark / kare);
+
+      return { tahmin, alfa, h, s };
+    }
+
+    // Toplam kornerin sınırdan fazla olma ihtimali (0-1 arası)
+    function ustIhtimali(mu, sinir, alfa) {
+      const r = 1 / alfa;
+      let terim = alfa > 0 ? Math.pow(r / (r + mu), r) : Math.exp(-mu);
+      let altToplam = terim;
+      for (let k = 1; k <= Math.floor(sinir); k++) {
+        terim *= alfa > 0 ? (k - 1 + r) / k * mu / (r + mu) : mu / k;
+        altToplam += terim;
+      }
+      return 1 - altToplam;
+    }
+
+    function testEt() {
+      const liste = kornerli().slice().reverse();
+      const hata = SINIRLAR.map(() => ({ model: 0, baz: 0, dogru: 0 }));
+      let n = 0, modelFark = 0, bazFark = 0;
+
+      liste.forEach(m => {
+        // yalnızca bu maçtan önceki günlerin verisi kullanılır
+        const once = liste.filter(x => tarihAnahtari(x.date) < tarihAnahtari(m.date));
+        if (once.length < 60) return;
+        const model = modelKur(once);
+        const x = model.tahmin(m.home, m.away), mu = x.ev + x.dep;
+        const gercek = toplamKorner(m);
+        n++;
+        modelFark += Math.abs(gercek - mu);
+        bazFark += Math.abs(gercek - ortalama(once.map(toplamKorner)));
+        SINIRLAR.forEach((sinir, i) => {
+          const p = ustIhtimali(mu, sinir, model.alfa);
+          const bazP = once.filter(o => toplamKorner(o) > sinir).length / once.length;
+          const sonuc = gercek > sinir ? 1 : 0;
+          hata[i].model += (p - sonuc) ** 2;
+          hata[i].baz += (bazP - sonuc) ** 2;
+          if ((p > 0.5) === (sonuc === 1)) hata[i].dogru++;
+        });
+      });
+
+      if (!n) { al("test").textContent = "Test için en az 60 eski maç gerekli."; return; }
+
+      al("test").innerHTML =
+        `<p>${n} maç test edildi. Ortalama sapma: model <b>${(modelFark / n).toFixed(2)}</b> korner,
+         lig ortalaması <b>${(bazFark / n).toFixed(2)}</b> korner.</p>
+         <table><tr><th>Sınır</th><th>Doğru tahmin</th><th>Model hatası</th><th>Lig ort. hatası</th><th>Sonuç</th></tr>` +
+        SINIRLAR.map((sinir, i) =>
+          `<tr><td>${sinir} üst</td><td>%${(hata[i].dogru / n * 100).toFixed(1)}</td>
+           <td>${(hata[i].model / n).toFixed(3)}</td><td>${(hata[i].baz / n).toFixed(3)}</td>
+           <td>${hata[i].model < hata[i].baz ? "Model daha iyi" : "Model daha iyi değil"}</td></tr>`).join("") +
+        `</table><p>Hata değeri küçük olan daha başarılıdır.</p>`;
+    }
+
+    // ---------- ANALİZ ----------
+    function ortalamaTablosu(ad, takim, hepsi, say) {
+      const satir = (baslik, liste) => {
+        const n = liste.length;
+        let kendi = 0, rakip = 0;
+        liste.forEach(m => {
+          const evde = m.home === takim;
+          kendi += say(m, evde ? "home" : "away");
+          rakip += say(m, evde ? "away" : "home");
+        });
+        const ort = t => n ? (t / n).toFixed(2) : "-";
+        return `<tr><td>${baslik}</td><td>${n}</td><td>${ort(kendi)}</td><td>${ort(rakip)}</td><td>${ort(kendi + rakip)}</td></tr>`;
+      };
+      return `<table><tr><th>${ad}</th><th>Maç</th><th>Attığı</th><th>Yediği</th><th>Toplam</th></tr>` +
+        satir("İç saha", hepsi.filter(m => m.home === takim)) +
+        satir("Deplasman", hepsi.filter(m => m.away === takim)) +
+        satir("Son 5 maç", hepsi.slice(0, 5)) +
+        satir("Genel", hepsi) + `</table>`;
+    }
+
+    function takimOzeti(secimId, sonucId) {
+      const takim = al(secimId).value;
+      if (!takim) { al(sonucId).innerHTML = ""; return; }
+      const oynadigi = maclar.filter(m => m.home === takim || m.away === takim);
+      al(sonucId).innerHTML =
+        ortalamaTablosu("Korner", takim,
+          oynadigi.filter(m => dolu(m.home_corners) && dolu(m.away_corners)), kornerSay) +
+        ortalamaTablosu("Kart", takim,
+          oynadigi.filter(m => dolu(m.home_yellow) && dolu(m.away_yellow)), kartSay);
+    }
+
+    function oran(liste, sinir) {
+      const tutan = liste.filter(m => toplamKorner(m) > sinir).length;
+      return `%${(tutan / liste.length * 100).toFixed(1)} (${tutan}/${liste.length})`;
+    }
+
+    function macTablosu(baslik, liste) {
+      return `<h4>${baslik}</h4><table><tr><th>Tarih</th><th>Maç</th><th>Korner</th><th>Toplam</th></tr>` +
+        liste.map(m => `<tr><td>${yaz(m.date)}</td><td>${m.home} - ${m.away}</td>
+          <td>${m.home_corners}-${m.away_corners}</td><td>${toplamKorner(m)}</td></tr>`).join("") +
+        `</table>`;
+    }
+
+    function ihtimalHesapla() {
+      const kutu = al("ihtimal");
+      const t1 = al("takim1").value, t2 = al("takim2").value;
+      if (!t1 || !t2) { kutu.textContent = ""; return; }
+      if (t1 === t2) { kutu.textContent = "İki farklı takım seç."; return; }
+
+      const tam = kornerli();
+      const evde = tam.filter(m => m.home === t1);
+      const dep = tam.filter(m => m.away === t2);
+      if (!evde.length || !dep.length) { kutu.textContent = "Yeterli maç yok."; return; }
+
+      const model = modelKur(tam.slice().reverse());
+      const x = model.tahmin(t1, t2), mu = x.ev + x.dep;
+
+      const guc = (t, ad, beklenen) =>
+        `<tr><td>${ad}</td><td>${model.h(t).toFixed(2)}</td><td>${model.s(t).toFixed(2)}</td><td>${beklenen.toFixed(2)}</td></tr>`;
+
+      const satirlar = SINIRLAR.map(sinir =>
+        `<tr><td>${sinir} üst</td><td>${oran(evde, sinir)}</td><td>${oran(dep, sinir)}</td>
+         <td>%${(ustIhtimali(mu, sinir, model.alfa) * 100).toFixed(1)}</td></tr>`).join("");
+
+      kutu.innerHTML =
+        `<h3>${t1} - ${t2}</h3>
+         <p>Beklenen toplam korner: <b>${mu.toFixed(2)}</b></p>
+         <table><tr><th>Takım</th><th>Hücum gücü</th><th>Rakibe verdiği</th><th>Beklenen korner</th></tr>
+           ${guc(t1, t1, x.ev)}${guc(t2, t2, x.dep)}</table>
+         <p>1.00 lig ortalamasıdır.</p>
+         <table><tr><th>Sınır</th><th>${t1} iç saha</th><th>${t2} deplasman</th><th>Model tahmini</th></tr>${satirlar}</table>` +
+        macTablosu(`${t1} iç saha maçları`, evde) +
+        macTablosu(`${t2} deplasman maçları`, dep);
+    }
+
+    function analizEt() {
+      takimOzeti("takim1", "sonuc1");
+      takimOzeti("takim2", "sonuc2");
+      ihtimalHesapla();
+    }
+
+    // ---------- LİSTE, SEKMELER, FİKSTÜR ----------
+    function goster() {
+      const takim = al("takim").value;
+      const secilen = maclar.filter(m =>
+        (!takim || m.home === takim || m.away === takim) &&
+        topla(m.home_corners, m.away_corners) >= Number(al("korner").value) &&
+        topla(m.home_yellow, m.away_yellow, m.home_red, m.away_red) >= Number(al("kart").value));
+
+      al("durum").textContent = "Maç sayısı: " + secilen.length + " / " + maclar.length;
+      al("tablo").innerHTML = secilen.map(m =>
+        `<tr><td>${yaz(m.date)}</td><td>${yaz(m.home)}</td><td>${yaz(m.score)}</td><td>${yaz(m.away)}</td><td>${yaz(m.home_corners)}-${yaz(m.away_corners)}</td><td>${yaz(m.home_yellow)}-${yaz(m.away_yellow)}</td><td>${yaz(m.home_red)}-${yaz(m.away_red)}</td></tr>`
+      ).join("");
+    }
+
+    function sekmeAc(ad) {
+      ["istatistik", "hafta", "analiz"].forEach(s => {
+        al(s).hidden = s !== ad;
+        al("btn-" + s).classList.toggle("secili", s === ad);
+      });
+    }
+
+    function anahtar(ad) {
+      const k = ad.toLowerCase().replace(/&/g, "and")
+        .replace(/\b(afc|fc)\b/g, "").replace(/[^a-z]/g, "");
+      const takma = {
+        manutd: "manchesterunited", manunited: "manchesterunited", mancity: "manchestercity",
+        spurs: "tottenhamhotspur", tottenham: "tottenhamhotspur",
+        newcastle: "newcastleunited", brighton: "brightonandhovealbion",
+        forest: "nottinghamforest", nottingham: "nottinghamforest", nottmforest: "nottinghamforest",
+        leeds: "leedsunited", hull: "hullcity", coventry: "coventrycity", ipswich: "ipswichtown"
+      };
+      return takma[k] || k;
+    }
+    const esle = ad => takimlar.find(t => anahtar(t) === anahtar(ad));
+
+    function fiksturGoster(tumu) {
+      const gun = d => d.toLocaleDateString("en-CA");
+      const bugun = new Date(), son = new Date();
+      son.setDate(son.getDate() + 7);
+
+      const gelecek = tumu.filter(m => m.date >= gun(bugun))
+        .sort((a, b) => (a.date + (a.time || "")).localeCompare(b.date + (b.time || "")));
+      let liste = gelecek.filter(m => m.date <= gun(son));
+      if (!liste.length) {
+        liste = gelecek.slice(0, 10);
+        al("hafta-baslik").textContent = "Sıradaki Maçlar";
+      }
+      al("hafta-durum").textContent = liste.length
+        ? "Saatler İngiltere saatidir." : "Yaklaşan maç bulunamadı.";
+
+      liste.forEach(m => {
+        const tr = al("fikstur").insertRow();
+        [m.date, m.time || "-", m.team1, m.team2].forEach(v => tr.insertCell().textContent = v);
+        const hucre = tr.insertCell();
+        const ev = esle(m.team1), dep = esle(m.team2);
+        if (!ev || !dep) { hucre.textContent = "İstatistik yok"; return; }
+        const btn = document.createElement("button");
+        btn.textContent = "Detaylı analiz";
+        btn.onclick = () => {
+          al("takim1").value = ev;
+          al("takim2").value = dep;
+          analizEt();
+          sekmeAc("analiz");
+          window.scrollTo(0, 0);
+        };
+        hucre.append(btn);
+      });
+    }
+
+    ["istatistik", "hafta", "analiz"].forEach(s => al("btn-" + s).onclick = () => sekmeAc(s));
+    al("test-btn").onclick = testEt;
+
+    fetch("./stats.json?t=" + Date.now())
+      .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+      .then(d => {
+        maclar = (Array.isArray(d.matches) ? d.matches.slice() : [])
+          .sort((a, b) => tarihAnahtari(b.date).localeCompare(tarihAnahtari(a.date)));
+        takimlar = [...new Set(maclar.flatMap(m => [m.home, m.away]).filter(Boolean))].sort();
+        takimlar.forEach(t => ["takim", "takim1", "takim2"].forEach(id => al(id).add(new Option(t, t))));
+        ["takim", "korner", "kart"].forEach(id => al(id).addEventListener("input", goster));
+        ["takim1", "takim2"].forEach(id => al(id).addEventListener("change", analizEt));
+        goster();
+      })
+      .catch(e => { al("durum").textContent = "Hata: " + e.message; })
+      .then(() => fetch(FIKSTUR))
+      .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+      .then(d => fiksturGoster(d.matches))
+      .catch(e => { al("hafta-durum").textContent = "Fikstür alınamadı: " + e.message; });
+  </script>
+</body>
+</html>
+<script>
+(function () {
+  const eskiHesap = ihtimalHesapla;
+
+  const kiyas = f => {
+    const y = Math.round((f - 1) * 100);
+    return y === 0 ? "lig ortalaması kadar"
+      : `lig ortalamasından %${Math.abs(y)} ${y > 0 ? "fazla" : "az"}`;
+  };
+
+  ihtimalHesapla = function () {
+    eskiHesap();
+    const t1 = al("takim1").value, t2 = al("takim2").value;
+    const kutu = al("ihtimal");
+    if (!t1 || !t2 || t1 === t2 || !kutu.querySelector("table")) return;
+
+    const tam = kornerli();
+    const model = modelKur(tam.slice().reverse());
+    const x = model.tahmin(t1, t2);
+    const evOrt = ortalama(tam.map(m => Number(m.home_corners)));
+    const depOrt = ortalama(tam.map(m => Number(m.away_corners)));
+    const toplam = x.ev + x.dep, lig = evOrt + depOrt;
+    const fark = toplam - lig;
+
+    const sonuc = Math.abs(fark) < 0.3
+      ? "Bu maç için lig ortalamasına yakın korner bekleniyor."
+      : `Bu maçta lig ortalamasından ${Math.abs(fark).toFixed(2)} korner ${fark > 0 ? "fazla" : "az"} bekleniyor.`;
+
+    const aciklama = document.createElement("div");
+    aciklama.innerHTML =
+      `<h4>Bu tahmin neden böyle?</h4>
+       <p><b>${t1}:</b> Ligde ev sahipleri ortalama ${evOrt.toFixed(2)} korner kullanıyor.
+       ${t1} takımının hücumu ${kiyas(model.h(t1))}. ${t2} takımının rakibe verdiği korner
+       ${kiyas(model.s(t2))}. Beklenen: <b>${x.ev.toFixed(2)}</b></p>
+       <p><b>${t2}:</b> Ligde deplasman takımları ortalama ${depOrt.toFixed(2)} korner kullanıyor.
+       ${t2} takımının hücumu ${kiyas(model.h(t2))}. ${t1} takımının rakibe verdiği korner
+       ${kiyas(model.s(t1))}. Beklenen: <b>${x.dep.toFixed(2)}</b></p>
+       <p><b>Sonuç:</b> Toplam ${toplam.toFixed(2)}, lig ortalaması ${lig.toFixed(2)}. ${sonuc}</p>
+       <p><b>Kullanılan veriler:</b> korner sayıları, ev/deplasman ortalaması, rakip gücü ve
+       maçların yeniliği. Şut, orta ve kart verisi bu tahminde kullanılmıyor.</p>`;
+    kutu.querySelector("table").before(aciklama);
+  };
+})();
+</script>
+<script>
+(function () {
+  const ADRES = "https://raw.githubusercontent.com/oladeeayo/open-matchday/master/data/ENG_1_premier-league/results_2627.csv";
+  const AGIRLIK = 0.25; // şut ve ortanın tahmine etkisi (0 = kapalı)
+  let veri = {}, olculer = [], mesaj = "Şut verisi henüz yüklenmedi.";
+
+  const bol = s => s.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(h => h.replace(/^"|"$/g, "").trim());
+  const no = (ev, dep) => anahtar(ev) + "|" + anahtar(dep);
+
+  // Yalnızca modele verilen maçların verisi kullanılır (test hilesiz olsun diye)
+  function carpan(liste, ev, dep) {
+    const satirlar = liste.map(m => veri[no(m.home, m.away)]).filter(Boolean);
+    const sonuc = { ev: 1, dep: 1 };
+    let adet = 0, evCarpim = 1, depCarpim = 1;
+
+    olculer.forEach(k => {
+      const tam = satirlar.filter(m => dolu(m["home_" + k]) && dolu(m["away_" + k]));
+      if (!tam.length) return;
+      const ort = (l, taraf, lig) =>
+        (l.reduce((t, m) => t + Number(m[taraf + "_" + k]), 0) + 5 * lig) / (l.length + 5);
+      const ligEv = ortalama(tam.map(m => Number(m["home_" + k])));
+      const ligDep = ortalama(tam.map(m => Number(m["away_" + k])));
+      if (!ligEv || !ligDep) return;
+      const evMac = tam.filter(m => anahtar(m.home) === anahtar(ev));
+      const depMac = tam.filter(m => anahtar(m.away) === anahtar(dep));
+
+      evCarpim *= (ort(evMac, "home", ligEv) + ort(depMac, "home", ligEv)) / 2 / ligEv;
+      depCarpim *= (ort(depMac, "away", ligDep) + ort(evMac, "away", ligDep)) / 2 / ligDep;
+      adet++;
+    });
+
+    if (adet) {
+      sonuc.ev = Math.pow(evCarpim, AGIRLIK / adet);
+      sonuc.dep = Math.pow(depCarpim, AGIRLIK / adet);
+    }
+    return sonuc;
+  }
+
+  const eskiModel = modelKur;
+  modelKur = function (liste) {
+    const model = eskiModel(liste);
+    const temel = model.tahmin;
+    model.tahmin = (ev, dep) => {
+      const x = temel(ev, dep), c = carpan(liste, ev, dep);
+      return { ev: x.ev * c.ev, dep: x.dep * c.dep };
+    };
+    return model;
+  };
+
+  const eskiHesap = ihtimalHesapla;
+  ihtimalHesapla = function () {
+    eskiHesap();
+    const kutu = al("ihtimal");
+    if (!kutu.querySelector("table")) return;
+    kutu.querySelectorAll("p").forEach(p => {
+      if (p.textContent.includes("Kullanılan veriler")) p.remove();
+    });
+    const not = document.createElement("p");
+    not.textContent = mesaj;
+    kutu.append(not);
+  };
+
+  fetch(ADRES)
+    .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.text(); })
+    .then(metin => {
+      const satirlar = metin.trim().split(/\r?\n/);
+      const basliklar = bol(satirlar[0]);
+      satirlar.slice(1).forEach(s => {
+        const h = bol(s);
+        const m = Object.fromEntries(basliklar.map((b, i) => [b, h[i]]));
+        veri[no(m.home, m.away)] = m;
+      });
+      olculer = basliklar.filter(b => /^home_.*(shot|sot|cross|block)/.test(b))
+        .map(b => b.slice(5)).filter(k => basliklar.includes("away_" + k));
+      const orta = olculer.some(k => k.includes("cross"));
+      mesaj = !olculer.length ? "Şut ve orta verisi bulunamadı, tahmin yalnızca kornerden."
+        : `Tahmine katılan ek veri: ${orta ? "şut ve orta" : "şut (orta verisi yok)"}.`;
+      ihtimalHesapla();
+    })
+    .catch(e => { mesaj = "Şut verisi alınamadı: " + e.message; ihtimalHesapla(); });
+})();
+</script>
+<script>
+(function () {
+  const btn = document.createElement("button");
+  btn.textContent = "Beklenen Korner";
+  al("btn-hafta").after(btn);
+
+  const bolum = document.createElement("section");
+  bolum.hidden = true;
+  bolum.innerHTML = `<h2>Beklenen Korner</h2><p></p><div class="tablo-kutu"><table></table></div>`;
+  al("analiz").after(bolum);
+  const durum = bolum.querySelector("p");
+  const tablo = bolum.querySelector("table");
+
+  const eskiSekme = sekmeAc;
+  sekmeAc = function (ad) {
+    eskiSekme(ad);
+    bolum.hidden = true;
+    btn.classList.remove("secili");
+  };
+
+  function ciz(fikstur) {
+    const tam = kornerli();
+    if (!tam.length) { durum.textContent = "Maç verisi henüz yüklenmedi, tekrar tıkla."; return; }
+    const model = modelKur(tam.slice().reverse());
+
+    const gun = d => d.toLocaleDateString("en-CA");
+    const bugun = new Date(), son = new Date();
+    son.setDate(son.getDate() + 7);
+    const gelecek = fikstur.filter(m => m.date >= gun(bugun))
+      .sort((a, b) => a.date.localeCompare(b.date));
+    let liste = gelecek.filter(m => m.date <= gun(son));
+    if (!liste.length) liste = gelecek.slice(0, 10);
+
+    tablo.innerHTML = `<tr><th>Tarih</th><th>Maç</th><th>Beklenen korner</th>` +
+      SINIRLAR.map(s => `<th>${s} üst</th>`).join("") + `</tr>` +
+      liste.map(m => {
+        const ev = esle(m.team1), dep = esle(m.team2);
+        const bas = `<tr><td>${m.date}</td><td>${m.team1} - ${m.team2}</td>`;
+        if (!ev || !dep) return bas + `<td colspan="4">İstatistik yok</td></tr>`;
+        const x = model.tahmin(ev, dep), mu = x.ev + x.dep;
+        return bas + `<td><b>${mu.toFixed(2)}</b></td>` +
+          SINIRLAR.map(s => `<td>%${(ustIhtimali(mu, s, model.alfa) * 100).toFixed(1)}</td>`).join("") + `</tr>`;
+      }).join("");
+    durum.textContent = liste.length ? "" : "Yaklaşan maç bulunamadı.";
+  }
+
+  btn.onclick = () => {
+    sekmeAc("yok");
+    bolum.hidden = false;
+    btn.classList.add("secili");
+    durum.textContent = "Hesaplanıyor...";
+    fetch(FIKSTUR)
+      .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+      .then(d => ciz(d.matches))
+      .catch(e => { durum.textContent = "Fikstür alınamadı: " + e.message; });
+  };
+})();
+</script>
+<script>
+(function () {
+  const KOK = "https://raw.githubusercontent.com/oladeeayo/open-matchday/master/data/";
+  const LIGLER = {
+    "Premier Lig": "ENG_1_premier%2Dleague",
+    "La Liga": "ESP_1_la-liga",
+    "Serie A": "ITA_1_serie-a",
+    "Bundesliga": "GER_1_bundesliga",
+    "Süper Lig": "TUR_1_super-lig"
+  };
+
+  const btn = document.createElement("button");
+  btn.textContent = "En Çok Korner (İlk 20)";
+  document.querySelector("nav").append(btn);
+
+  const bolum = document.createElement("section");
+  bolum.hidden = true;
+  bolum.innerHTML = `<h2>Haftanın en kornerli 20 maçı</h2><p></p><div class="tablo-kutu"><table></table></div>`;
+  al("analiz").after(bolum);
+  const durum = bolum.querySelector("p");
+  const tablo = bolum.querySelector("table");
+
+  const eskiSekme = sekmeAc;
+  sekmeAc = function (ad) {
+    eskiSekme(ad);
+    bolum.hidden = true;
+    btn.classList.remove("secili");
+  };
+
+  const bol = s => s.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(h => h.replace(/^"|"$/g, "").trim());
+
+  async function csv(klasor, dosya) {
+    const r = await fetch(KOK + klasor + "/" + dosya + "_2627.csv");
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const [ilk, ...satirlar] = (await r.text()).trim().split(/\r?\n/);
+    const basliklar = bol(ilk);
+    return satirlar.map(s => {
+      const h = bol(s);
+      return Object.fromEntries(basliklar.map((b, i) => [b, h[i]]));
+    });
+  }
+
+  function korner(m, taraf) {
+    const k = Object.keys(m).find(k =>
+      k.startsWith(taraf + "_") && k.includes("corner") && !/_(1h|2h|ht)/.test(k));
+    return k ? m[k] : "";
+  }
+
+  async function ligHesapla(ad, klasor) {
+    const [sonuclar, fikstur] = await Promise.all([csv(klasor, "results"), csv(klasor, "fixtures")]);
+    const maclarLig = sonuclar.map(m => ({
+      date: m.date, home: m.home, away: m.away,
+      home_corners: korner(m, "home"), away_corners: korner(m, "away")
+    })).filter(m => dolu(m.home_corners) && dolu(m.away_corners))
+      .sort((a, b) => a.date.localeCompare(b.date));
+    if (maclarLig.length < 40) throw new Error("yeterli korner verisi yok");
+
+    const model = modelKur(maclarLig);
+    const oynayan = new Set(maclarLig.flatMap(m => [m.home, m.away]));
+    const gun = d => d.toLocaleDateString("en-CA");
+    const bugun = new Date(), son = new Date();
+    son.setDate(son.getDate() + 7);
+
+    return fikstur
+      .filter(m => m.date >= gun(bugun) && m.date <= gun(son) &&
+        oynayan.has(m.home) && oynayan.has(m.away))
+      .map(m => {
+        const x = model.tahmin(m.home, m.away), mu = x.ev + x.dep;
+        return { lig: ad, date: m.date, home: m.home, away: m.away, ev: x.ev, dep: x.dep, mu,
+          ust: SINIRLAR.map(s => ustIhtimali(mu, s, model.alfa) * 100),
+          sonVeri: maclarLig[maclarLig.length - 1].date };
+      });
+  }
+
+  async function ciz() {
+    durum.textContent = "Hesaplanıyor...";
+    tablo.innerHTML = "";
+    const adlar = Object.keys(LIGLER);
+    const cevaplar = await Promise.allSettled(adlar.map(ad => ligHesapla(ad, LIGLER[ad])));
+
+    const hepsi = [], notlar = [];
+    cevaplar.forEach((c, i) => {
+      if (c.status === "rejected") { notlar.push(`${adlar[i]} alınamadı (${c.reason.message})`); return; }
+      if (!c.value.length) { notlar.push(`${adlar[i]}: bu hafta maç bulunamadı`); return; }
+      notlar.push(`${adlar[i]} verisi ${c.value[0].sonVeri} tarihine kadar`);
+      hepsi.push(...c.value);
+    });
+
+    const ilk20 = hepsi.sort((a, b) => b.mu - a.mu).slice(0, 20);
+    durum.textContent = notlar.join(". ") + ".";
+    if (!ilk20.length) return;
+
+    tablo.innerHTML = `<tr><th>#</th><th>Lig</th><th>Tarih</th><th>Maç</th><th>Beklenen korner</th>` +
+      SINIRLAR.map(s => `<th>${s} üst</th>`).join("") + `</tr>` +
+      ilk20.map((m, i) => `<tr><td>${i + 1}</td><td>${m.lig}</td><td>${m.date}</td>
+        <td>${m.home} - ${m.away}</td>
+        <td><b>${m.mu.toFixed(2)}</b> (${m.ev.toFixed(1)} + ${m.dep.toFixed(1)})</td>` +
+        m.ust.map(p => `<td>%${p.toFixed(1)}</td>`).join("") + `</tr>`).join("");
+  }
+
+  btn.onclick = () => {
+    sekmeAc("yok");
+    bolum.hidden = false;
+    btn.classList.add("secili");
+    ciz();
+  };
+})();
+</script>
+<script>
+(function () {
+  const KOK = "https://raw.githubusercontent.com/oladeeayo/open-matchday/master/data/";
+  const LIGLER = {
+    "Premier Lig": "ENG_1_premier%2Dleague",
+    "La Liga": "ESP_1_la-liga",
+    "Serie A": "ITA_1_serie-a",
+    "Bundesliga": "GER_1_bundesliga",
+    "Süper Lig": "TUR_1_super-lig"
+  };
+  const SINIR = [3.5, 4.5, 5.5];
+
+  const btn = document.createElement("button");
+  btn.textContent = "En Çok Kart (İlk 20)";
+  document.querySelector("nav").append(btn);
+
+  const bolum = document.createElement("section");
+  bolum.hidden = true;
+  bolum.innerHTML = `<h2>Haftanın en kartlı 20 maçı</h2><p></p><div class="tablo-kutu"><table></table></div>`;
+  al("analiz").after(bolum);
+  const durum = bolum.querySelector("p");
+  const tablo = bolum.querySelector("table");
+
+  const eskiSekme = sekmeAc;
+  sekmeAc = function (ad) {
+    eskiSekme(ad);
+    bolum.hidden = true;
+    btn.classList.remove("secili");
+  };
+
+  const bol = s => s.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(h => h.replace(/^"|"$/g, "").trim());
+
+  async function csv(klasor, dosya) {
+    const r = await fetch(KOK + klasor + "/" + dosya + "_2627.csv");
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const [ilk, ...satirlar] = (await r.text()).trim().split(/\r?\n/);
+    const basliklar = bol(ilk);
+    return satirlar.map(s => {
+      const h = bol(s);
+      return Object.fromEntries(basliklar.map((b, i) => [b, h[i]]));
+    });
+  }
+
+  // Takım adının başındaki "kart", korner için kullanılan şut verisinin karışmasını önler
+  const ad_ = t => "kart " + t;
+
+  async function ligHesapla(lig, klasor) {
+    const [sonuclar, fikstur] = await Promise.all([csv(klasor, "results"), csv(klasor, "fixtures")]);
+    const liste = sonuclar
+      .filter(m => dolu(m.home_yellow) && dolu(m.away_yellow))
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .map(m => ({
+        date: m.date, home: ad_(m.home), away: ad_(m.away),
+        // model bu alanları sayar; burada içlerine kart sayısı konuyor
+        home_corners: topla(m.home_yellow, m.home_red),
+        away_corners: topla(m.away_yellow, m.away_red)
+      }));
+    if (liste.length < 40) throw new Error("yeterli kart verisi yok");
+
+    const model = modelKur(liste);
+    const oynayan = new Set(liste.flatMap(m => [m.home, m.away]));
+    const gun = d => d.toLocaleDateString("en-CA");
+    const bugun = new Date(), son = new Date();
+    son.setDate(son.getDate() + 7);
+
+    return fikstur
+      .filter(m => m.date >= gun(bugun) && m.date <= gun(son) &&
+        oynayan.has(ad_(m.home)) && oynayan.has(ad_(m.away)))
+      .map(m => {
+        const x = model.tahmin(ad_(m.home), ad_(m.away)), mu = x.ev + x.dep;
+        return { lig, date: m.date, home: m.home, away: m.away, ev: x.ev, dep: x.dep, mu,
+          ust: SINIR.map(s => ustIhtimali(mu, s, model.alfa) * 100),
+          sonVeri: liste[liste.length - 1].date };
+      });
+  }
+
+  async function ciz() {
+    durum.textContent = "Hesaplanıyor...";
+    tablo.innerHTML = "";
+    const adlar = Object.keys(LIGLER);
+    const cevaplar = await Promise.allSettled(adlar.map(a => ligHesapla(a, LIGLER[a])));
+
+    const hepsi = [], notlar = [];
+    cevaplar.forEach((c, i) => {
+      if (c.status === "rejected") { notlar.push(`${adlar[i]} alınamadı (${c.reason.message})`); return; }
+      if (!c.value.length) { notlar.push(`${adlar[i]}: bu hafta maç bulunamadı`); return; }
+      notlar.push(`${adlar[i]} verisi ${c.value[0].sonVeri} tarihine kadar`);
+      hepsi.push(...c.value);
+    });
+
+    const ilk20 = hepsi.sort((a, b) => b.mu - a.mu).slice(0, 20);
+    durum.textContent = notlar.join(". ") + ".";
+    if (!ilk20.length) return;
+
+    tablo.innerHTML = `<tr><th>#</th><th>Lig</th><th>Tarih</th><th>Maç</th><th>Beklenen kart</th>` +
+      SINIR.map(s => `<th>${s} üst</th>`).join("") + `</tr>` +
+      ilk20.map((m, i) => `<tr><td>${i + 1}</td><td>${m.lig}</td><td>${m.date}</td>
+        <td>${m.home} - ${m.away}</td>
+        <td><b>${m.mu.toFixed(2)}</b> (${m.ev.toFixed(1)} + ${m.dep.toFixed(1)})</td>` +
+        m.ust.map(p => `<td>%${p.toFixed(1)}</td>`).join("") + `</tr>`).join("");
+  }
+
+  btn.onclick = () => {
+    sekmeAc("yok");
+    bolum.hidden = false;
+    btn.classList.add("secili");
+    ciz();
+  };
+})();
+</script>
+<script>
+(function () {
+  const ADRES = "https://raw.githubusercontent.com/oladeeayo/open-matchday/master/data/ENG_1_premier-league/results_2627.csv";
+  const kutu = document.createElement("div");
+  kutu.innerHTML = `<h3>Kart Analizi</h3>
+    <p><label>Hakemin maç başı kart ortalaması (biliyorsan):
+      <input type="number" step="0.1" min="0" style="width:70px"></label></p>
+    <p><label><input type="checkbox"> Derbi ya da kritik maç</label></p>
+    <div class="tablo-kutu"></div>`;
+  al("ihtimal").after(kutu);
+  const [hakem, derbi] = kutu.querySelectorAll("input");
+  const icerik = kutu.querySelector("div");
+  let veri = [], durum = "Kart verisi yükleniyor...";
+
+  const bol = s => s.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(h => h.replace(/^"|"$/g, "").trim());
+  const ayni = (a, b) => anahtar(a) === anahtar(b);
+  const kart = (m, t) => topla(m[t + "_yellow"], m[t + "_red"]);
+  const faul = (m, t) => Number(m[t + "_fouls"]);
+  const karsi = t => t === "home" ? "away" : "home";
+
+  function puanDurumu() {
+    const p = {};
+    veri.forEach(m => {
+      const e = Number(m.ft_home), d = Number(m.ft_away);
+      p[anahtar(m.home)] = (p[anahtar(m.home)] || 0) + (e > d ? 3 : e === d ? 1 : 0);
+      p[anahtar(m.away)] = (p[anahtar(m.away)] || 0) + (d > e ? 3 : e === d ? 1 : 0);
+    });
+    return Object.keys(p).sort((a, b) => p[b] - p[a]);
+  }
+
+  // taraf: takımın bu maçtaki yeri; deger: kart ya da faul sayısı
+  function istatistik(takim, taraf, deger) {
+    const sahada = veri.filter(m => ayni(m[taraf], takim));
+    const tum = veri.filter(m => ayni(m.home, takim) || ayni(m.away, takim));
+    const yer = m => ayni(m.home, takim) ? "home" : "away";
+    return {
+      n: sahada.length,
+      kendi: ortalama(sahada.map(m => deger(m, taraf))),
+      rakip: ortalama(sahada.map(m => deger(m, karsi(taraf)))),
+      son5: ortalama(tum.slice(-5).map(m => deger(m, yer(m))))
+    };
+  }
+
+  const kiyas = (x, lig) => {
+    const y = Math.round((x / lig - 1) * 100);
+    return Math.abs(y) < 5 ? "lig ortalamasına yakın"
+      : `lig ortalamasından %${Math.abs(y)} ${y > 0 ? "fazla" : "az"}`;
+  };
+
+  function ciz() {
+    const t1 = al("takim1").value, t2 = al("takim2").value;
+    if (!t1 || !t2 || t1 === t2) { icerik.textContent = "İki takım seç."; return; }
+    if (durum) { icerik.textContent = durum; return; }
+
+    const ev = istatistik(t1, "home", kart), dep = istatistik(t2, "away", kart);
+    if (!ev.n || !dep.n) { icerik.textContent = "Bu takımlar için kart verisi yok."; return; }
+
+    const ligEv = ortalama(veri.map(m => kart(m, "home")));
+    const ligDep = ortalama(veri.map(m => kart(m, "away")));
+    const lig = ligEv + ligDep;
+    let mu = (ev.kendi + dep.rakip + dep.kendi + ev.rakip) / 2;
+    const yorum = [
+      `${t1} iç sahada ortalama ${ev.kendi.toFixed(2)} kart görüyor, ${kiyas(ev.kendi, ligEv)}.`,
+      `${t2} deplasmanda ortalama ${dep.kendi.toFixed(2)} kart görüyor, ${kiyas(dep.kendi, ligDep)}.`,
+      `Son 5 maç ortalaması: ${t1} ${ev.son5.toFixed(1)}, ${t2} ${dep.son5.toFixed(1)}.`
+    ];
+
+    const faullu = veri.filter(m => dolu(m.home_fouls) && dolu(m.away_fouls));
+    const f1 = istatistik(t1, "home", faul), f2 = istatistik(t2, "away", faul);
+    if (faullu.length && f1.n && f2.n) {
+      const fLig = ortalama(faullu.map(m => faul(m, "home") + faul(m, "away")));
+      const fMac = (f1.kendi + f2.rakip + f2.kendi + f1.rakip) / 2;
+      mu *= Math.pow(fMac / fLig, 0.3);
+      yorum.push(`Beklenen faul ${fMac.toFixed(1)}, ${kiyas(fMac, fLig)}.`);
+    } else yorum.push("Faul verisi bulunamadı.");
+
+    if (Number(hakem.value) > 0) {
+      const h = Number(hakem.value);
+      mu *= (1 + h / lig) / 2;
+      yorum.push(`Hakemin ortalaması ${h.toFixed(1)}, ${kiyas(h, lig)}.`);
+    } else yorum.push("Hakem bilgisi girilmedi, tahmine katılmadı.");
+
+    const sira = puanDurumu();
+    const s1 = sira.indexOf(anahtar(t1)) + 1, s2 = sira.indexOf(anahtar(t2)) + 1;
+    yorum.push(`Puana göre sıralama: ${t1} ${s1}., ${t2} ${s2}.` +
+      (Math.abs(s1 - s2) <= 3 ? " Takımlar birbirine yakın, maç çekişmeli geçebilir." : ""));
+    if (derbi.checked) {
+      mu *= 1.1;
+      yorum.push("Derbi ya da kritik maç işaretli, beklenti %10 artırıldı.");
+    }
+
+    yorum.push(`<b>Sonuç:</b> Beklenen toplam kart ${mu.toFixed(2)}, lig ortalaması ${lig.toFixed(2)}.`);
+    icerik.innerHTML =
+      `<ul>${yorum.map(y => `<li>${y}</li>`).join("")}</ul>
+       <table><tr><th>Sınır</th><th>Tahmin</th></tr>` +
+      [3.5, 4.5, 5.5].map(s =>
+        `<tr><td>${s} üst</td><td>%${(ustIhtimali(mu, s, 0) * 100).toFixed(1)}</td></tr>`).join("") +
+      `</table>`;
+  }
+
+  const onceki = ihtimalHesapla;
+  ihtimalHesapla = function () { onceki(); ciz(); };
+  hakem.oninput = derbi.onchange = ciz;
+  ["takim1", "takim2"].forEach(id => al(id).addEventListener("change", () => {
+    hakem.value = ""; derbi.checked = false; ciz();
+  }));
+
+  fetch(ADRES)
+    .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.text(); })
+    .then(metin => {
+      const [ilk, ...satirlar] = metin.trim().split(/\r?\n/);
+      const basliklar = bol(ilk);
+      veri = satirlar.map(s => {
+        const h = bol(s);
+        return Object.fromEntries(basliklar.map((b, i) => [b, h[i]]));
+      }).filter(m => dolu(m.home_yellow) && dolu(m.away_yellow))
+        .sort((a, b) => a.date.localeCompare(b.date));
+      durum = veri.length ? "" : "Dosyada kart verisi bulunamadı.";
+      ciz();
+    })
+    .catch(e => { durum = "Kart verisi alınamadı: " + e.message; ciz(); });
+})();
+</script>
+<script>
+(function () {
+  const KOK = "https://raw.githubusercontent.com/oladeeayo/open-matchday/master/data/";
+  const LIGLER = {
+    "Premier Lig": "ENG_1_premier%2Dleague", "La Liga": "ESP_1_la-liga",
+    "Serie A": "ITA_1_serie-a", "Bundesliga": "GER_1_bundesliga", "Süper Lig": "TUR_1_super-lig"
+  };
+  const TUR = {
+    korner: { ad: "Korner", sinir: [9.5, 10.5, 11.5], say: (m, t) => m[t + "_corners"] },
+    kart: { ad: "Kart", sinir: [3.5, 4.5, 5.5], say: (m, t) => {
+      const sari = m[t + "_yellow"];
+      return dolu(sari) ? topla(sari, m[t + "_red"]) : "";
+    } }
+  };
+
+  const btn = document.createElement("button");
+  btn.textContent = "Son 10 Maç";
+  document.querySelector("nav").append(btn);
+  const bolum = document.createElement("section");
+  bolum.hidden = true;
+  bolum.innerHTML = `<h2>Son 10 maça göre ilk 20</h2>
+    <p><button data-tur="korner">Korner</button> <button data-tur="kart">Kart</button></p>
+    <p class="not"></p><div class="tablo-kutu"><table></table></div>`;
+  al("analiz").after(bolum);
+  const not_ = bolum.querySelector(".not"), tablo = bolum.querySelector("table");
+
+  const eskiSekme = sekmeAc;
+  sekmeAc = function (ad) {
+    eskiSekme(ad);
+    bolum.hidden = true;
+    btn.classList.remove("secili");
+  };
+
+  const bol = s => s.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(h => h.replace(/^"|"$/g, "").trim());
+  async function csv(klasor, dosya) {
+    const r = await fetch(KOK + klasor + "/" + dosya + "_2627.csv");
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const [ilk, ...satirlar] = (await r.text()).trim().split(/\r?\n/);
+    const basliklar = bol(ilk);
+    return satirlar.map(s => {
+      const h = bol(s);
+      return Object.fromEntries(basliklar.map((b, i) => [b, h[i]]));
+    });
+  }
+
+  function son10(liste, takim, tur) {
+    return liste.filter(m => (m.home === takim || m.away === takim) &&
+        dolu(tur.say(m, "home")) && dolu(tur.say(m, "away")))
+      .sort((a, b) => b.date.localeCompare(a.date)).slice(0, 10);
+  }
+
+  function ozet(maclar10, takim, tur) {
+    const kendi = [], rakip = [];
+    maclar10.forEach(m => {
+      const ev = m.home === takim;
+      kendi.push(Number(tur.say(m, ev ? "home" : "away")));
+      rakip.push(Number(tur.say(m, ev ? "away" : "home")));
+    });
+    return { kendi: ortalama(kendi), rakip: ortalama(rakip), toplam: kendi.map((k, i) => k + rakip[i]) };
+  }
+
+  const ustSayisi = (o, s) => o.toplam.filter(t => t > s).length;
+
+  function detay(m, tur) {
+    const takimBolumu = (takim, liste, o) =>
+      `<h4>${takim}: son ${liste.length} maç</h4>
+       <p>Kendi ortalaması ${o.kendi.toFixed(2)}, rakiplerinin ${o.rakip.toFixed(2)}.
+       ${tur.sinir.map(s => `${s} üst: ${ustSayisi(o, s)}/${liste.length}`).join(", ")}.</p>
+       <table><tr><th>Tarih</th><th>Maç</th><th>${tur.ad}</th></tr>` +
+      liste.map(x => `<tr><td>${x.date}</td><td>${x.home} - ${x.away}</td>
+        <td>${tur.say(x, "home")}-${tur.say(x, "away")}</td></tr>`).join("") + `</table>`;
+
+    const fark = m.mu - m.ligOrt;
+    const yorum = Math.abs(fark) < 0.3 ? "lig ortalamasına yakın"
+      : `lig ortalamasından ${Math.abs(fark).toFixed(2)} ${fark > 0 ? "fazla" : "az"}`;
+
+    return `<p><b>Yorum:</b> ${m.home} için ${m.x.toFixed(2)}, ${m.away} için ${m.y.toFixed(2)}
+      ${tur.ad.toLowerCase()} bekleniyor. Toplam ${m.mu.toFixed(2)}, ${yorum}.</p>` +
+      takimBolumu(m.home, m.evListe, m.evOzet) + takimBolumu(m.away, m.depListe, m.depOzet);
+  }
+
+  async function ligHesapla(lig, klasor, tur) {
+    const [sonuclar, fikstur] = await Promise.all([csv(klasor, "results"), csv(klasor, "fixtures")]);
+    const tam = sonuclar.filter(m => dolu(tur.say(m, "home")) && dolu(tur.say(m, "away")));
+    if (!tam.length) throw new Error("veri yok");
+    const ligOrt = ortalama(tam.map(m => Number(tur.say(m, "home")) + Number(tur.say(m, "away"))));
+    const gun = d => d.toLocaleDateString("en-CA");
+    const bugun = new Date(), son = new Date();
+    son.setDate(son.getDate() + 7);
+
+    return fikstur.filter(m => m.date >= gun(bugun) && m.date <= gun(son)).map(m => {
+      const evListe = son10(tam, m.home, tur), depListe = son10(tam, m.away, tur);
+      if (evListe.length < 5 || depListe.length < 5) return null;
+      const evOzet = ozet(evListe, m.home, tur), depOzet = ozet(depListe, m.away, tur);
+      const x = (evOzet.kendi + depOzet.rakip) / 2, y = (depOzet.kendi + evOzet.rakip) / 2;
+      return { lig, date: m.date, home: m.home, away: m.away, x, y, mu: x + y,
+        ligOrt, evListe, depListe, evOzet, depOzet };
+    }).filter(Boolean);
+  }
+
+  let sonIstek = 0;
+  async function ciz(anahtarTur) {
+    const tur = TUR[anahtarTur], istek = ++sonIstek;
+    not_.textContent = "Hesaplanıyor...";
+    tablo.innerHTML = "";
+    const adlar = Object.keys(LIGLER);
+    const cevaplar = await Promise.allSettled(adlar.map(a => ligHesapla(a, LIGLER[a], tur)));
+    if (istek !== sonIstek) return;
+
+    const hepsi = [], hata = [];
+    cevaplar.forEach((c, i) => c.status === "fulfilled"
+      ? hepsi.push(...c.value) : hata.push(`${adlar[i]} alınamadı (${c.reason.message})`));
+    const ilk20 = hepsi.sort((a, b) => b.mu - a.mu).slice(0, 20);
+    not_.textContent = `${tur.ad} listesi. ${hata.join(". ")}` +
+      (ilk20.length ? "" : " Bu hafta için maç bulunamadı.");
+    if (!ilk20.length) return;
+
+    tablo.innerHTML = `<tr><th>#</th><th>Lig</th><th>Tarih</th><th>Maç</th><th>Beklenen</th>` +
+      tur.sinir.map(s => `<th>${s} üst</th>`).join("") + `<th></th></tr>`;
+
+    ilk20.forEach((m, i) => {
+      const tr = tablo.insertRow();
+      tr.innerHTML = `<td>${i + 1}</td><td>${m.lig}</td><td>${m.date}</td><td>${m.home} - ${m.away}</td>
+        <td><b>${m.mu.toFixed(2)}</b></td>` +
+        tur.sinir.map(s => `<td>%${(ustIhtimali(m.mu, s, 0) * 100).toFixed(1)}</td>`).join("") +
+        `<td><button>Detaylı analiz</button></td>`;
+
+      const detaySatiri = tablo.insertRow();
+      detaySatiri.hidden = true;
+      const hucre = detaySatiri.insertCell();
+      hucre.colSpan = tr.cells.length;
+      tr.querySelector("button").onclick = () => {
+        if (!hucre.innerHTML) hucre.innerHTML = detay(m, tur);
+        detaySatiri.hidden = !detaySatiri.hidden;
+      };
+    });
+  }
+
+  bolum.querySelectorAll("[data-tur]").forEach(b => b.onclick = () => ciz(b.dataset.tur));
+  btn.onclick = () => {
+    sekmeAc("yok");
+    bolum.hidden = false;
+    btn.classList.add("secili");
+    ciz("korner");
+  };
+})();
+</script>
+<script>
+(function () {
+  const KOK = "https://raw.githubusercontent.com/oladeeayo/open-matchday/master/data/";
+  const LIGLER = {
+    "Premier Lig": "ENG_1_premier%2Dleague", "La Liga": "ESP_1_la-liga",
+    "Serie A": "ITA_1_serie-a", "Bundesliga": "GER_1_bundesliga", "Süper Lig": "TUR_1_super-lig"
+  };
+
+  const btn = document.createElement("button");
+  btn.textContent = "Neden Tutmadı";
+  document.querySelector("nav").append(btn);
+  const bolum = document.createElement("section");
+  bolum.hidden = true;
+  bolum.innerHTML = `<h2>Beklentinin altında kalan maçlar</h2><p></p><div></div>`;
+  al("analiz").after(bolum);
+  const durum = bolum.querySelector("p"), liste = bolum.querySelector("div");
+
+  const eskiSekme = sekmeAc;
+  sekmeAc = function (ad) {
+    eskiSekme(ad);
+    bolum.hidden = true;
+    btn.classList.remove("secili");
+  };
+
+  const bol = s => s.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(h => h.replace(/^"|"$/g, "").trim());
+  const say = (m, t, ad) => {
+    const k = Object.keys(m).find(k =>
+      k.startsWith(t + "_") && k.includes(ad) && !/_(1h|2h|ht)/.test(k));
+    return k ? m[k] : "";
+  };
+  const toplam = (m, ad) => {
+    const a = say(m, "home", ad), b = say(m, "away", ad);
+    return dolu(a) && dolu(b) ? Number(a) + Number(b) : null;
+  };
+  const kartT = m => toplam(m, "yellow") === null ? null : toplam(m, "yellow") + (toplam(m, "red") || 0);
+
+  const TURLER = [
+    { ad: "korner", esik: 0.5, fark: 2, baski: "shots", baskiAdi: "şut",
+      deger: (m, t) => say(m, t, "corner") },
+    { ad: "kart", esik: 0.3, fark: 1.5, baski: "fouls", baskiAdi: "faul",
+      deger: (m, t) => dolu(say(m, t, "yellow"))
+        ? topla(say(m, t, "yellow"), say(m, t, "red")) : "" }
+  ];
+
+  function nedenler(m, tur, hepsi) {
+    const sonuc = [];
+    const degerler = hepsi.map(x => toplam(x, tur.baski)).filter(v => v !== null);
+    const buMac = toplam(m, tur.baski);
+    if (buMac !== null && degerler.length && buMac < ortalama(degerler) * 0.85)
+      sonuc.push(`${tur.baskiAdi} sayısı düşük kaldı (${buMac}, lig ortalaması ${ortalama(degerler).toFixed(1)}).`);
+    if (dolu(m.ht_home) && dolu(m.ht_away) && Math.abs(m.ht_home - m.ht_away) >= 2)
+      sonuc.push(`İlk yarı ${m.ht_home}-${m.ht_away} bitti; maç erken koptuğu için tempo düşmüş olabilir.`);
+    if (tur.ad === "korner" && toplam(m, "red") > 0)
+      sonuc.push("Kırmızı kart oyunun dengesini değiştirmiş olabilir.");
+    if (!sonuc.length)
+      sonuc.push("Eldeki verilerde belirgin bir neden yok; büyük ihtimalle normal dalgalanma.");
+    return sonuc;
+  }
+
+  async function ligIncele(lig, klasor) {
+    const r = await fetch(KOK + klasor + "/results_2627.csv");
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const [ilk, ...satirlar] = (await r.text()).trim().split(/\r?\n/);
+    const basliklar = bol(ilk);
+    const hepsi = satirlar.map(s => {
+      const h = bol(s);
+      return Object.fromEntries(basliklar.map((b, i) => [b, h[i]]));
+    }).sort((a, b) => a.date.localeCompare(b.date));
+
+    const bulunan = [];
+    for (const tur of TURLER) {
+      const tam = hepsi.filter(m => dolu(tur.deger(m, "home")) && dolu(tur.deger(m, "away")));
+      if (!tam.length) continue;
+      const sinir = new Date(tam[tam.length - 1].date);
+      sinir.setDate(sinir.getDate() - 21);
+      const modeller = {};
+      const cevir = m => ({
+        date: m.date, home: tur.ad + " " + m.home, away: tur.ad + " " + m.away,
+        home_corners: tur.deger(m, "home"), away_corners: tur.deger(m, "away")
+      });
+
+      tam.filter(m => new Date(m.date) >= sinir).forEach(m => {
+        const once = tam.filter(x => x.date < m.date);
+        if (once.length < 60) return;
+        modeller[m.date] ??= modelKur(once.map(cevir));
+        const model = modeller[m.date];
+        const x = model.tahmin(tur.ad + " " + m.home, tur.ad + " " + m.away), mu = x.ev + x.dep;
+        const ligOrt = ortalama(once.map(o => toplamKorner(cevir(o))));
+        const gercek = toplamKorner(cevir(m));
+        if (mu < ligOrt + tur.esik || gercek > mu - tur.fark) return;
+        bulunan.push({ lig, m, tur, mu, gercek,
+          ihtimal: (1 - ustIhtimali(mu, gercek, model.alfa)) * 100,
+          neden: nedenler(m, tur, once) });
+      });
+    }
+    return bulunan;
+  }
+
+  async function ciz() {
+    durum.textContent = "İnceleniyor...";
+    liste.innerHTML = "";
+    const adlar = Object.keys(LIGLER);
+    const cevaplar = await Promise.allSettled(adlar.map(a => ligIncele(a, LIGLER[a])));
+    const hepsi = [], hata = [];
+    cevaplar.forEach((c, i) => c.status === "fulfilled"
+      ? hepsi.push(...c.value) : hata.push(`${adlar[i]} alınamadı (${c.reason.message})`));
+
+    hepsi.sort((a, b) => b.m.date.localeCompare(a.m.date));
+    durum.textContent = `${hepsi.length} maç bulundu. ${hata.join(". ")}`;
+    liste.innerHTML = hepsi.map(k =>
+      `<h4>${k.m.date} | ${k.lig} | ${k.m.home} ${k.m.ft_home}-${k.m.ft_away} ${k.m.away}</h4>
+       <p>Beklenen ${k.tur.ad}: <b>${k.mu.toFixed(1)}</b>, gerçekleşen: <b>${k.gercek}</b>.
+       Modele göre bu kadar ya da daha az olma ihtimali %${k.ihtimal.toFixed(0)}.</p>
+       <ul>${k.neden.map(n => `<li>${n}</li>`).join("")}</ul>`).join("");
+  }
+
+  btn.onclick = () => {
+    sekmeAc("yok");
+    bolum.hidden = false;
+    btn.classList.add("secili");
+    ciz();
+  };
+})();
+</script><script>
+// ---------- OYUN TARZI (ilk 20 korner ve kart listeleri) ----------
+(function () {
+  const KOK = "https://raw.githubusercontent.com/oladeeayo/open-matchday/master/data/";
+  const LIGLER = {
+    "Premier Lig": "ENG_1_premier%2Dleague", "La Liga": "ESP_1_la-liga",
+    "Serie A": "ITA_1_serie-a", "Bundesliga": "GER_1_bundesliga", "Süper Lig": "TUR_1_super-lig"
+  };
+  // [ad, sütun, "rakip" ise rakibin değeri alınır]
+  const OLCULER = [
+    ["Topa sahip olma (%)", "possession"], ["Pas", "passes"], ["İsabetli pas", "passes_acc"],
+    ["Orta", "crosses"], ["İsabetli orta", "crosses_acc"],
+    ["Şut", "shots"], ["İsabetli şut", "target"], ["Bloklanan şut", "blocked_shots"],
+    ["Korner (kullandığı)", "corners"], ["Korner (rakibe verdiği)", "corners", true],
+    ["Faul (yaptığı)", "fouls"], ["Faul (rakibin yaptığı)", "fouls", true],
+    ["Sarı kart", "yellow"], ["Kırmızı kart", "red"], ["Ofsayt", "offsides"]
+  ];
+  const bol = s => s.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(h => h.replace(/^"|"$/g, "").trim());
+  const onbellek = {};
+
+  function ligVerisi(lig) {
+    return onbellek[lig] ??= fetch(KOK + LIGLER[lig] + "/results_2627.csv")
+      .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.text(); })
+      .then(metin => {
+        const [ilk, ...satirlar] = metin.trim().split(/\r?\n/);
+        const b = bol(ilk);
+        const maclar = satirlar.map(s => {
+          const h = bol(s);
+          return Object.fromEntries(b.map((ad, i) => [ad, h[i]]));
+        }).sort((a, c) => a.date.localeCompare(c.date));
+        const takimlar = [...new Set(maclar.flatMap(m => [m.home, m.away]))];
+        const veri = { maclar, takimlar };
+        // ortalama orta sayısı aşırı düşükse o ligin orta verisi hatalıdır
+        const o = ort(maclar, null, "crosses");
+        veri.ortaGecerli = o !== null && o >= 5;
+        return veri;
+      });
+  }
+
+  // takım null ise lig ortalaması (iki taraf birlikte)
+  function ort(maclar, takim, sutun, rakip) {
+    const d = [];
+    maclar.forEach(m => ["home", "away"].forEach(t => {
+      if (takim && m[t] !== takim) return;
+      const kaynak = rakip ? (t === "home" ? "away" : "home") : t;
+      const v = m[kaynak + "_" + sutun];
+      if (dolu(v)) d.push(Number(v));
+    }));
+    return d.length ? ortalama(d) : null;
+  }
+
+  // takımın ligdeki yerine göre: üst üçte bir 1, alt üçte bir -1
+  function duzey(veri, takim, sutun) {
+    const hepsi = veri.takimlar.map(t => ort(veri.maclar, t, sutun)).filter(v => v !== null);
+    const v = ort(veri.maclar, takim, sutun);
+    if (v === null || !hepsi.length) return 0;
+    const oran = hepsi.filter(x => x < v).length / hepsi.length;
+    return oran >= 2 / 3 ? 1 : oran < 1 / 3 ? -1 : 0;
+  }
+
+  function etiket(veri, takim) {
+    const e = [];
+    if (veri.ortaGecerli) {
+      const o = duzey(veri, takim, "crosses");
+      if (o) e.push(o > 0 ? "kanattan çok orta" : "az orta");
+    }
+    const p = duzey(veri, takim, "passes");
+    if (p) e.push(p > 0 ? "pas ağırlıklı" : "az pas");
+    const f = duzey(veri, takim, "fouls");
+    if (f) e.push(f > 0 ? "çok faul" : "az faul");
+    return e.join(", ") || "lig ortalamasına yakın";
+  }
+
+  function detayTablosu(veri, ev, dep) {
+    const yaz_ = v => v === null ? "-" : v.toFixed(1);
+    const olculer = OLCULER.filter(([, s]) => veri.ortaGecerli || !s.startsWith("crosses"));
+    const satirlar = olculer.map(([ad, s, rakip]) => {
+      const lig = ort(veri.maclar, null, s);
+      if (lig === null) return "";
+      const hucre = (t, liste) => yaz_(ort(liste, t, s, rakip));
+      const icSaha = veri.maclar.filter(m => m.home === ev);
+      const disSaha = veri.maclar.filter(m => m.away === dep);
+      const son5 = t => veri.maclar.filter(m => m.home === t || m.away === t).slice(-5);
+      return `<tr><td>${ad}</td><td>${hucre(ev, veri.maclar)}</td><td>${hucre(ev, icSaha)}</td><td>${hucre(ev, son5(ev))}</td>
+        <td>${hucre(dep, veri.maclar)}</td><td>${hucre(dep, disSaha)}</td><td>${hucre(dep, son5(dep))}</td><td>${yaz_(lig)}</td></tr>`;
+    }).join("");
+    return `<div class="tablo-kutu"><table>
+      <tr><th>Maç başı</th><th>${ev}: genel</th><th>iç saha</th><th>son 5</th>
+      <th>${dep}: genel</th><th>deplasman</th><th>son 5</th><th>Lig ort.</th></tr>${satirlar}</table></div>` +
+      (veri.ortaGecerli ? "" : "<p>Bu ligde orta verisi eksik ya da hatalı olduğu için gösterilmiyor.</p>");
+  }
+
+  async function satirEkle(tr) {
+    const lig = tr.cells[1].textContent, hucre = tr.cells[3];
+    const [ev, dep] = hucre.textContent.trim().split(" - ");
+    if (!LIGLER[lig] || !dep) return;
+    try {
+      const veri = await ligVerisi(lig);
+      const not = document.createElement("div");
+      not.style.cssText = "font-size:12px;opacity:.75;margin-top:4px";
+      [ev, dep].forEach(t => {
+        const p = document.createElement("div");
+        p.textContent = `${t}: ${etiket(veri, t)}`;
+        not.append(p);
+      });
+      const btn = document.createElement("button");
+      btn.textContent = "Oyun tarzı detayı";
+      not.append(btn);
+      hucre.append(not);
+      let detaySatiri;
+      btn.onclick = () => {
+        if (detaySatiri) { detaySatiri.hidden = !detaySatiri.hidden; return; }
+        detaySatiri = document.createElement("tr");
+        detaySatiri.dataset.tarz = "1";
+        const td = detaySatiri.insertCell();
+        td.colSpan = tr.cells.length;
+        td.innerHTML = detayTablosu(veri, ev, dep);
+        tr.after(detaySatiri);
+      };
+    } catch (e) {
+      hucre.append(` (oyun tarzı alınamadı: ${e.message})`);
+    }
+  }
+
+  document.querySelectorAll("section").forEach(bolum => {
+    const baslik = bolum.querySelector("h2")?.textContent || "";
+    if (!/en (kornerli|kartlı) 20/.test(baslik)) return;
+    const tablo = bolum.querySelector("table");
+    new MutationObserver(() => {
+      [...tablo.rows].forEach(tr => {
+        // başlık, detay satırları ve iç tablolar atlanır
+        if (tr.dataset.tarz || tr.cells.length < 8 || tr.cells[0].tagName !== "TD") return;
+        tr.dataset.tarz = "1";
+        satirEkle(tr);
+      });
+    }).observe(tablo, { childList: true, subtree: true });
+  });
+})();
+</script>
+<style>
+  /* ---------- RENKLİ GÖRÜNÜM (silersen eski görünüm geri gelir) ---------- */
+  body { background: #f4f2fa; color: #1f1b2e; max-width: 1060px; }
+  h1 { background: linear-gradient(120deg, #37003c, #6a1b9a 55%, #0b7a5a); color: #fff;
+       padding: 22px 24px; border-radius: 16px; margin: 0 0 14px; }
+  h2, h3, h4 { color: #4a1260; }
+  h1 + p { display: flex; flex-wrap: wrap; gap: 8px; }
+  h1 + p a { margin: 0 !important; padding: 6px 14px; border-radius: 20px; background: #fff;
+             color: #4a1260; text-decoration: none; border: 1px solid #d9cfe8; }
+  h1 + p a[style*="bold"] { background: #0b7a5a; border-color: #0b7a5a; color: #fff; }
+  nav { gap: 8px; }
+  button { background: #fff; color: #4a1260; border: 1px solid #c9b8de; border-radius: 10px; }
+  button:hover { background: #efe7fa; }
+  nav button.secili { background: #6a1b9a; border-color: #6a1b9a; color: #fff; border-bottom: 3px solid #00c98d; }
+  select, input { padding: 6px 8px; border: 1px solid #c9b8de; border-radius: 8px; background: #fff; color: inherit; }
+  table { background: #fff; border-radius: 12px; overflow: hidden; box-shadow: 0 2px 10px rgba(55, 0, 60, .08); }
+  th { background: #4a1260; color: #fff; }
+  th, td { border-bottom: 1px solid #ece6f5; }
+  tr:nth-child(even) > td { background: #faf8fe; }
+  tr:hover > td { background: #eefaf5; }
+  td b { color: #0b7a5a; }
+  table table { box-shadow: none; border: 1px solid #d9cfe8; }
+  table table th { background: #0b7a5a; }
+</style>
