@@ -1383,3 +1383,157 @@
   table table { box-shadow: none; border: 1px solid #d9cfe8; }
   table table th { background: #0b7a5a; }
 </style>
+<script>
+// ---------- CANLI TAHMİN (dakika ve korner elle girilir) ----------
+(function () {
+  const SURE = 97; // uzatmalarla birlikte ortalama maç süresi (varsayım)
+  const btn = document.createElement("button");
+  btn.textContent = "Canlı Tahmin";
+  document.querySelector("nav").append(btn);
+
+  const bolum = document.createElement("section");
+  bolum.hidden = true;
+  bolum.innerHTML = `<h2>Canlı Tahmin</h2>
+    <div class="filtreler">
+      <label>Ev sahibi: <select></select></label>
+      <label>Deplasman: <select></select></label>
+      <label>Dakika: <input type="number" min="0" max="95" style="width:70px"></label>
+      <label>Skor: <input type="number" min="0" value="0" aria-label="Ev sahibi golü" style="width:55px"> -
+        <input type="number" min="0" value="0" aria-label="Deplasman golü" style="width:55px"></label>
+      <label>Şu anki toplam korner: <input type="number" min="0" style="width:70px"></label>
+    </div>
+    <div class="tablo-kutu"></div>`;
+  al("analiz").after(bolum);
+  const [ev, dep] = bolum.querySelectorAll("select");
+  const [dakika, golEv, golDep, korner] = bolum.querySelectorAll("input");
+  const sonuc = bolum.querySelector(".tablo-kutu");
+
+  const eskiSekme = sekmeAc;
+  sekmeAc = function (ad) {
+    eskiSekme(ad);
+    bolum.hidden = true;
+    btn.classList.remove("secili");
+  };
+
+  function hesapla() {
+    if (!ev.value || !dep.value || ev.value === dep.value || dakika.value === "" || korner.value === "") {
+      sonuc.textContent = "İki farklı takım seç, dakikayı ve korner sayısını yaz.";
+      return;
+    }
+    const d = Math.min(Math.max(Number(dakika.value), 0), 95);
+    const k = Math.max(Math.floor(Number(korner.value)), 0);
+    const model = modelKur(kornerli().slice().reverse());
+    const x = model.tahmin(ev.value, dep.value), once = x.ev + x.dep;
+
+    // oynanan sürede beklenenden çok/az korner olduysa kalan süre beklentisi de değişir
+    const oynanan = d / SURE;
+    const r = model.alfa > 0 ? 1 / model.alfa : Infinity;
+    const carpan = r === Infinity ? 1 : (r + k) / (r + once * oynanan);
+    const kalan = once * (1 - oynanan) * carpan;
+    const alfa = r === Infinity ? 0 : 1 / (r + k);
+
+    const satirlar = [7.5, 8.5, 9.5, 10.5, 11.5, 12.5].map(s => {
+      const p = k > s ? 1 : ustIhtimali(kalan, s - k, alfa);
+      return `<tr><td>${s} üst</td><td><b>${k > s ? "Geldi" : "%" + (p * 100).toFixed(1)}</b></td></tr>`;
+    }).join("");
+
+    const fark = Math.abs(Number(golEv.value) - Number(golDep.value));
+    const skorNotu = `Skor ${Number(golEv.value)}-${Number(golDep.value)}. Bu sezonun maçlarında ilk yarı ` +
+      (fark === 0 ? "berabere bitince ortalama 9.7" : fark === 1 ? "1 farkla bitince ortalama 10.3" : "2 ve üstü farkla bitince ortalama 9.6") +
+      " korner oldu. Belirgin ve tutarlı bir etki görülmediği için skor yüzdeleri değiştirmiyor.";
+
+    sonuc.innerHTML =
+      `<p><b>${skorNotu}</b></p>
+       <p>Maç öncesi beklenen: <b>${once.toFixed(2)}</b> korner.
+       ${d}. dakikaya kadar normalde ${(once * oynanan).toFixed(1)} korner beklenirdi, olan ${k}.</p>
+       <p>Güncel tahmin: kalan sürede <b>${kalan.toFixed(1)}</b>, maç sonunda <b>${(k + kalan).toFixed(1)}</b> korner.</p>
+       <table><tr><th>Sınır</th><th>İhtimal</th></tr>${satirlar}</table>
+       <p>Kırmızı kart ve oyunun gidişatı hesaba katılmıyor. Bu canlı tahmin geçmiş maçlarda test edilmedi.</p>`;
+  }
+
+  [ev, dep, dakika, golEv, golDep, korner].forEach(e => e.addEventListener("input", hesapla));
+  btn.onclick = () => {
+    sekmeAc("yok");
+    bolum.hidden = false;
+    btn.classList.add("secili");
+    if (ev.options.length <= 1) {
+      [ev, dep].forEach(s => {
+        s.replaceChildren(new Option("Seç", ""), ...takimlar.map(t => new Option(t, t)));
+      });
+    }
+    hesapla();
+  };
+})();
+</script>
+<script>
+// ---------- CANLI VERİ (ESPN'in resmi olmayan, anahtarsız adresi; her an değişebilir) ----------
+(function () {
+  const KODLAR = { en: "eng.1", es: "esp.1", it: "ita.1", de: "ger.1", tr: "tur.1" };
+  const lig = new URLSearchParams(location.search).get("lig");
+  const ADRES = `https://site.api.espn.com/apis/site/v2/sports/soccer/${KODLAR[lig] || "eng.1"}/scoreboard`;
+  const bolum = [...document.querySelectorAll("section")]
+    .find(s => s.querySelector("h2")?.textContent === "Canlı Tahmin");
+  const [ev, dep] = bolum.querySelectorAll("select");
+  const [dakika, golEv, golDep, korner] = bolum.querySelectorAll("input");
+
+  const kutu = document.createElement("p");
+  kutu.innerHTML = `<button>Canlı maçları getir</button> <select hidden></select> <span></span>`;
+  bolum.querySelector("h2").after(kutu);
+  const btn = kutu.querySelector("button"), secim = kutu.querySelector("select"), not = kutu.querySelector("span");
+  let maclar_ = [];
+
+  const sade = ad => anahtar(ad.normalize("NFD").replace(/[\u0300-\u036f]/g, ""));
+  function takimBul(ad) {
+    const a = sade(ad);
+    const tam = takimlar.find(t => sade(t) === a);
+    if (tam) return tam;
+    const benzer = takimlar.filter(t => a.includes(sade(t)) || sade(t).includes(a));
+    return benzer.length === 1 ? benzer[0] : "";
+  }
+
+  function oku(e) {
+    const taraf = ad => e.competitions[0].competitors.find(c => c.homeAway === ad);
+    const h = taraf("home"), a = taraf("away");
+    const krn = c => (c.statistics || []).find(s => s.name === "wonCorners")?.displayValue;
+    return {
+      id: e.id, ev: h.team.displayName, dep: a.team.displayName, golEv: h.score, golDep: a.score,
+      dakika: e.status.type.name === "STATUS_HALFTIME" ? 47 : parseInt(e.status.displayClock, 10) || 0,
+      korner: krn(h) === undefined || krn(a) === undefined ? null : Number(krn(h)) + Number(krn(a))
+    };
+  }
+
+  function doldur() {
+    const m = maclar_.find(x => x.id === secim.value);
+    if (!m) return;
+    ev.value = takimBul(m.ev); dep.value = takimBul(m.dep);
+    dakika.value = Math.min(m.dakika, 95); golEv.value = m.golEv; golDep.value = m.golDep;
+    if (m.korner !== null) korner.value = m.korner;
+    not.textContent = `Son güncelleme ${new Date().toLocaleTimeString("tr-TR")}.` +
+      (ev.value && dep.value ? "" : " Takım adı eşleşmedi, takımları elle seç.") +
+      (m.korner === null ? " Korner verisi gelmedi, elle yaz." : "");
+    dakika.dispatchEvent(new Event("input"));
+  }
+
+  async function getir() {
+    try {
+      const r = await fetch(ADRES);
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      const secili = secim.value;
+      maclar_ = (await r.json()).events.filter(e => e.status.type.state === "in").map(oku);
+      secim.replaceChildren(new Option("Maç seç", ""),
+        ...maclar_.map(m => new Option(`${m.ev} ${m.golEv}-${m.golDep} ${m.dep} (${m.dakika}')`, m.id)));
+      secim.hidden = !maclar_.length;
+      secim.value = maclar_.some(m => m.id === secili) ? secili : "";
+      not.textContent = maclar_.length ? "" : "Bu ligde şu an oynanan maç yok.";
+      doldur();
+    } catch (e) {
+      not.textContent = "Canlı veri alınamadı: " + e.message + ". Bilgileri elle yazabilirsin.";
+    }
+  }
+
+  btn.onclick = getir;
+  secim.onchange = doldur;
+  // maç seçiliyse ve sekme açıksa dakikada bir yenile
+  setInterval(() => { if (!bolum.hidden && !document.hidden && secim.value) getir(); }, 60000);
+})();
+</script>
