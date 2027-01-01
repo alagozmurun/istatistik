@@ -1597,3 +1597,239 @@ function canliTahmin(ev, dep, dk, k, sut) {
   setInterval(() => { if (!bolum.hidden && !document.hidden && secim.value) getir(); }, 60000);
 })();
 </script>
+<script>
+// ---------- RAKİP GÜCÜNE GÖRE KORNER (yalnızca bilgi, tahmine katılmaz) ----------
+(function () {
+  const ESIK = 0.3; // maç başı puan farkı
+  const GRUPLAR = [["Güçsüz rakibe karşı", -1], ["Denk rakibe karşı", 0], ["Güçlü rakibe karşı", 1]];
+  const kutu = document.createElement("div");
+  al("ihtimal").after(kutu);
+
+  function macBasiPuan() {
+    const p = {}, n = {};
+    maclar.forEach(m => {
+      const [e, d] = String(m.score).split("-").map(s => parseInt(s, 10));
+      if (isNaN(e) || isNaN(d)) return;
+      [[m.home, e, d], [m.away, d, e]].forEach(([t, attigi, yedigi]) => {
+        p[t] = (p[t] || 0) + (attigi > yedigi ? 3 : attigi === yedigi ? 1 : 0);
+        n[t] = (n[t] || 0) + 1;
+      });
+    });
+    return t => n[t] ? p[t] / n[t] : null;
+  }
+
+  const grup = (puan, takim, rakip) => {
+    const f = puan(rakip) - puan(takim);
+    return f > ESIK ? 1 : f < -ESIK ? -1 : 0;
+  };
+
+  function tablo(puan, takim, rakip) {
+    const buMac = grup(puan, takim, rakip);
+    const satirlar = GRUPLAR.map(([ad, g]) => {
+      const liste = kornerli().filter(m => (m.home === takim && grup(puan, takim, m.away) === g) ||
+        (m.away === takim && grup(puan, takim, m.home) === g));
+      const n = liste.length;
+      const kendi = liste.map(m => kornerSay(m, m.home === takim ? "home" : "away"));
+      const verdigi = liste.map(m => kornerSay(m, m.home === takim ? "away" : "home"));
+      const yaz_ = d => n ? ortalama(d).toFixed(1) : "-";
+      const stil = g === buMac ? ' style="background:#ffe9a8;color:#222;font-weight:bold"' : "";
+      return `<tr><td${stil}>${ad}</td><td${stil}>${n}${n && n < 5 ? " (az)" : ""}</td>
+        <td${stil}>${yaz_(kendi)}</td><td${stil}>${yaz_(verdigi)}</td>
+        <td${stil}>${yaz_(kendi.map((k, i) => k + verdigi[i]))}</td></tr>`;
+    }).join("");
+    return `<h4>${takim} (maç başı ${puan(takim).toFixed(2)} puan)</h4><div class="tablo-kutu"><table>
+      <tr><th>Rakip</th><th>Maç</th><th>Kullandığı</th><th>Verdiği</th><th>Toplam</th></tr>${satirlar}</table></div>`;
+  }
+
+  function ciz() {
+    const t1 = al("takim1").value, t2 = al("takim2").value;
+    const puan = macBasiPuan();
+    if (!t1 || !t2 || t1 === t2 || puan(t1) === null || puan(t2) === null) { kutu.innerHTML = ""; return; }
+    kutu.innerHTML = `<h3>Rakip gücüne göre korner</h3>
+      <p>Sarı satır, bu maçtaki rakibin grubudur. Maç başı puan farkı 0,3 ve altı "denk" sayılır.
+      5 maçtan az olan satıra güvenme. Bu tablo tahmine katılmaz.</p>` +
+      tablo(puan, t1, t2) + tablo(puan, t2, t1);
+  }
+
+  const onceki = ihtimalHesapla;
+  ihtimalHesapla = function () { onceki(); ciz(); };
+})();
+</script>
+<script>
+// ---------- FİKSTÜR (açılış sayfası) ----------
+(function () {
+  const KOK = "https://raw.githubusercontent.com/oladeeayo/open-matchday/master/data/";
+  const LIGLER = [["İngiltere Premier Lig", "ENG_1_premier%2Dleague"], ["İspanya La Liga", "ESP_1_la-liga"],
+    ["İtalya Serie A", "ITA_1_serie-a"], ["Almanya Bundesliga", "GER_1_bundesliga"], ["Türkiye Süper Lig", "TUR_1_super-lig"]];
+  const say2 = (a, b) => dolu(a) && dolu(b) ? Number(a) + Number(b) : null;
+  const korner_ = m => say2(m.home_corners, m.away_corners);
+  const kart_ = m => dolu(m.home_yellow) && dolu(m.away_yellow)
+    ? topla(m.home_yellow, m.away_yellow, m.home_red, m.away_red) : null;
+  const gol_ = m => say2(m.ft_home, m.ft_away);
+  const SECENEKLER = [["Korner", [8.5, 9.5, 10.5, 11.5], korner_], ["Kart", [3.5, 4.5, 5.5], kart_], ["Gol", [1.5, 2.5, 3.5], gol_]];
+  let secili = { ad: "Korner", sinir: 9.5, say: korner_ }, veriler = null;
+  const secimler = new Map();
+
+  const stil = document.createElement("style");
+  stil.textContent = `
+    body{max-width:1280px}
+    .fx{display:flex;gap:16px;align-items:flex-start;margin-top:12px}
+    .fx-menu{flex:0 0 170px;background:#fff;border-radius:12px;padding:10px;color:#222}
+    .fx-menu h4{margin:10px 0 4px}
+    .fx-menu button{display:block;width:100%;text-align:left;margin:3px 0;padding:6px 10px}
+    .fx-menu button.secili{background:#6a1b9a;color:#fff}
+    .fx-ana{flex:1;min-width:0;overflow-x:auto}
+    .fx table{margin:0 0 16px;border-radius:0}
+    .fx th,.fx td{text-align:center;border:1px solid #e4dcef;padding:8px 6px}
+    .fx th{background:#f1ecf8;color:#222}
+    .fx .gun th{background:#4a1260;color:#fff;text-align:left;font-size:16px}
+    .fx .lig th{text-align:left;color:#4a1260}
+    .fx td.yuksek,.fx tr:hover>td.yuksek{background:#bff0c4;color:#14361a;font-weight:bold}
+    .fx .kutu{display:inline-block;min-width:44px;margin-top:3px;padding:3px 8px;border-radius:5px;background:#333;color:#ffd21f}
+    .fx-sepet{position:fixed;right:16px;bottom:16px;max-width:320px;max-height:60vh;overflow:auto;
+      background:#0b7a5a;color:#fff;border-radius:12px;padding:10px 16px;z-index:9}
+    @media(max-width:700px){.fx{flex-direction:column}.fx-menu{flex:none;width:100%;box-sizing:border-box}
+      .fx-menu button{display:inline-block;width:auto}.fx th,.fx td{font-size:12px;padding:5px 2px}}`;
+  document.head.append(stil);
+
+  const btn = document.createElement("button");
+  btn.textContent = "Fikstür";
+  document.querySelector("nav").prepend(btn);
+  const bolum = document.createElement("section");
+  bolum.hidden = true;
+  bolum.innerHTML = `<p></p><div class="fx"><div class="fx-menu"></div><div class="fx-ana"></div></div>
+    <details class="fx-sepet" hidden><summary></summary><div></div></details>`;
+  al("istatistik").before(bolum);
+  const durum = bolum.querySelector("p"), menu = bolum.querySelector(".fx-menu"), ana = bolum.querySelector(".fx-ana");
+  const sepet = bolum.querySelector(".fx-sepet");
+
+  const eskiSekme = sekmeAc;
+  sekmeAc = function (ad) {
+    eskiSekme(ad);
+    bolum.hidden = true;
+    btn.classList.remove("secili");
+  };
+  function ac() {
+    sekmeAc("yok");
+    bolum.hidden = false;
+    btn.classList.add("secili");
+    if (!veriler) yukle();
+  }
+  btn.onclick = ac;
+
+  SECENEKLER.forEach(([ad, sinirlar, say]) => {
+    const h = document.createElement("h4");
+    h.textContent = ad;
+    menu.append(h);
+    sinirlar.forEach(sinir => {
+      const b = document.createElement("button");
+      b.textContent = `${sinir} üst`;
+      if (ad === secili.ad && sinir === secili.sinir) b.className = "secili";
+      b.onclick = () => {
+        menu.querySelectorAll("button").forEach(x => x.className = "");
+        b.className = "secili";
+        secili = { ad, sinir, say };
+        ciz();
+      };
+      menu.append(b);
+    });
+  });
+
+  const bol = s => s.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(h => h.replace(/^"|"$/g, "").trim());
+  async function csv(klasor, dosya) {
+    const r = await fetch(KOK + klasor + "/" + dosya + "_2627.csv");
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const [ilk, ...satirlar] = (await r.text()).trim().split(/\r?\n/);
+    const b = bol(ilk);
+    return satirlar.map(s => { const h = bol(s); return Object.fromEntries(b.map((ad, i) => [ad, h[i]])); });
+  }
+
+  // veri dosyasındaki saatler Orta Avrupa saatidir; Türkiye saatine çevrilir
+  function zaman(tarih, saat) {
+    const utc = new Date(`${tarih}T${saat || "12:00"}:00Z`);
+    const ofs = new Intl.DateTimeFormat("en-US", { timeZone: "Europe/Paris", timeZoneName: "shortOffset" })
+      .formatToParts(utc).find(p => p.type === "timeZoneName").value;
+    return new Date(utc - (Number(ofs.replace("GMT", "")) || 1) * 3600000);
+  }
+
+  async function yukle() {
+    durum.textContent = "Fikstür yükleniyor...";
+    const cevaplar = await Promise.allSettled(LIGLER.map(async ([ad, klasor]) => {
+      const [sonuclar, fikstur] = await Promise.all([csv(klasor, "results"), csv(klasor, "fixtures")]);
+      const liste = sonuclar.filter(m => korner_(m) !== null).sort((a, b) => a.date.localeCompare(b.date));
+      return { ad, sonuclar, fikstur, model: liste.length >= 40 ? modelKur(liste) : null };
+    }));
+    veriler = cevaplar.filter(c => c.status === "fulfilled").map(c => c.value);
+    const eksik = LIGLER.filter((_, i) => cevaplar[i].status === "rejected").map(l => l[0]);
+    ciz();
+    if (eksik.length) durum.textContent += ` Alınamadı: ${eksik.join(", ")}.`;
+    if (!veriler.length) veriler = null;
+  }
+
+  function hucre(maclar_) {
+    const d = maclar_.map(secili.say).filter(v => v !== null);
+    if (!d.length) return "<td>-</td>";
+    const y = Math.round(d.filter(v => v > secili.sinir).length / d.length * 100);
+    return `<td class="${y >= 60 ? "yuksek" : ""}" title="${d.length} maç">%${y}</td>`;
+  }
+
+  function kutu(v, m) {
+    if (secili.ad === "Korner") {
+      const takim = new Set(v.sonuclar.flatMap(x => [x.home, x.away]));
+      if (!v.model || !takim.has(m.home) || !takim.has(m.away)) return "-";
+      const x = v.model.tahmin(m.home, m.away);
+      return (x.ev + x.dep).toFixed(1);
+    }
+    const d = v.sonuclar.filter(x => [x.home, x.away].some(t => t === m.home || t === m.away))
+      .map(secili.say).filter(n => n !== null);
+    return d.length ? ortalama(d).toFixed(1) : "-";
+  }
+
+  function ciz() {
+    const simdi = new Date();
+    const gunYazi = d => d.toLocaleDateString("tr-TR", { timeZone: "Europe/Istanbul", weekday: "long", day: "2-digit", month: "long", year: "numeric" });
+    const liste = [];
+    (veriler || []).forEach((v, sira) => v.fikstur.forEach(m => {
+      const t = zaman(m.date, m.time);
+      // başlamasının üstünden 2 saat geçmemiş ve 7 gün içindeki maçlar
+      if (t > simdi - 2 * 3600000 && t < +simdi + 7 * 86400000) liste.push({ v, m, t, sira, gun: gunYazi(t) });
+    }));
+    liste.sort((a, b) => a.gun === b.gun ? a.sira - b.sira || a.t - b.t : a.t - b.t);
+
+    let html = "", gun = "", lig = "";
+    liste.forEach((k, i) => {
+      if (k.gun !== gun) {
+        if (gun) html += "</table>";
+        gun = k.gun; lig = "";
+        html += `<table><tr class="gun"><th colspan="8">${gun}</th></tr>
+          <tr><th></th><th>İç saha</th><th>Genel</th><th>Ev sahibi</th><th>Saat</th><th>Deplasman</th><th>Genel</th><th>Dış saha</th></tr>`;
+      }
+      if (k.v.ad !== lig) { lig = k.v.ad; html += `<tr class="lig"><th colspan="8">${lig}</th></tr>`; }
+      const { home, away } = k.m, s = k.v.sonuclar;
+      const anahtar_ = `${k.m.date} ${home} - ${away}`;
+      html += `<tr><td><input type="checkbox" data-i="${i}" ${[...secimler.keys()].includes(anahtar_) ? "checked" : ""}></td>` +
+        hucre(s.filter(x => x.home === home)) + hucre(s.filter(x => x.home === home || x.away === home)) +
+        `<td>${home}</td><td>${k.m.time ? k.t.toLocaleTimeString("tr-TR", { timeZone: "Europe/Istanbul", hour: "2-digit", minute: "2-digit" }) : "-"}<br>
+        <span class="kutu">${kutu(k.v, k.m)}</span></td><td>${away}</td>` +
+        hucre(s.filter(x => x.home === away || x.away === away)) + hucre(s.filter(x => x.away === away)) + `</tr>`;
+    });
+    ana.innerHTML = liste.length ? html + "</table>" : "Önümüzdeki 7 günde maç bulunamadı.";
+    durum.textContent = `${secili.ad} ${secili.sinir} üstü biten maçların yüzdesi (bu sezon). %60 ve üstü yeşil. ` +
+      `Siyah kutu: ${secili.ad === "Korner" ? "modelin beklediği korner" : "takımların maçlarındaki ortalama " + secili.ad.toLowerCase()}. Saatler Türkiye saati.`;
+
+    ana.querySelectorAll("input").forEach(c => c.onchange = () => {
+      const { m } = liste[c.dataset.i], ad = `${m.date} ${m.home} - ${m.away}`;
+      if (c.checked) secimler.set(ad, `${secili.ad} ${secili.sinir} üst`); else secimler.delete(ad);
+      sepetCiz();
+    });
+  }
+
+  function sepetCiz() {
+    sepet.hidden = !secimler.size;
+    sepet.querySelector("summary").textContent = `Seçimlerim (${secimler.size})`;
+    sepet.querySelector("div").innerHTML = [...secimler].map(([m, s]) => `<p>${m}<br><b>${s}</b></p>`).join("");
+  }
+
+  ac();
+})();
+</script>
