@@ -1384,6 +1384,50 @@
   table table th { background: #0b7a5a; }
 </style>
 <script>
+// ---------- CANLI BASKI (şut temposu) ----------
+let sutMaclari = [];
+(function () {
+  const KOD = { en: "ENG_1_premier%2Dleague", es: "ESP_1_la-liga", it: "ITA_1_serie-a", de: "GER_1_bundesliga", tr: "TUR_1_super-lig" };
+  const lig = new URLSearchParams(location.search).get("lig");
+  fetch(`https://raw.githubusercontent.com/oladeeayo/open-matchday/master/data/${KOD[lig] || KOD.en}/results_2627.csv`)
+    .then(r => r.ok ? r.text() : "")
+    .then(metin => {
+      const [ilk, ...satirlar] = metin.trim().split(/\r?\n/);
+      const b = ilk.split(",");
+      // şut sütunları tırnaklı alanlardan önce geldiği için basit bölme yeterli
+      const i = ["home", "away", "home_shots", "away_shots"].map(a => b.indexOf(a));
+      sutMaclari = satirlar.map(x => x.split(",")).filter(h => h[i[2]] && h[i[3]])
+        .map(h => ({ home: h[i[0]], away: h[i[1]], hs: Number(h[i[2]]), as: Number(h[i[3]]) }));
+    }).catch(() => {});
+})();
+
+// iki takımın maçlarında normalde atılan toplam şut
+function beklenenSut(ev, dep) {
+  const e = sutMaclari.filter(m => m.home === ev), d = sutMaclari.filter(m => m.away === dep);
+  if (!e.length || !d.length) return null;
+  const t = m => m.hs + m.as;
+  return (ortalama(e.map(t)) + ortalama(d.map(t))) / 2;
+}
+
+// ev, dep: takım; dk: dakika; k: o anki korner; sut: o anki toplam şut ("" ise kullanılmaz)
+function canliTahmin(ev, dep, dk, k, sut) {
+  const model = modelKur(kornerli().slice().reverse());
+  const x = model.tahmin(ev, dep), once = x.ev + x.dep;
+  const oynanan = Math.min(Math.max(dk, 0), 95) / 97; // uzatmalarla 97 dakika varsayımı
+  const r = model.alfa > 0 ? 1 / model.alfa : Infinity;
+  const carpan = r === Infinity ? 1 : (r + k) / (r + once * oynanan);
+  const sade = once * (1 - oynanan) * carpan;
+
+  // baskı: şut temposu normalin üstündeyse kalan korner artar (etki sınırlı, test edilmemiş)
+  const normal = beklenenSut(ev, dep);
+  let baski = 1, normalSut = null;
+  if (sut !== "" && normal && dk >= 10) {
+    normalSut = normal * oynanan;
+    baski = Math.min(1.25, Math.max(0.8, Math.pow((Number(sut) + 5) / (normalSut + 5), 0.4)));
+  }
+  return { once, oynanan, sade, kalan: sade * baski, baski, normalSut, alfa: r === Infinity ? 0 : 1 / (r + k) };
+}
+
 // ---------- CANLI TAHMİN (dakika ve korner elle girilir) ----------
 (function () {
   const SURE = 97; // uzatmalarla birlikte ortalama maç süresi (varsayım)
@@ -1401,11 +1445,12 @@
       <label>Skor: <input type="number" min="0" value="0" aria-label="Ev sahibi golü" style="width:55px"> -
         <input type="number" min="0" value="0" aria-label="Deplasman golü" style="width:55px"></label>
       <label>Şu anki toplam korner: <input type="number" min="0" style="width:70px"></label>
+      <label>Şu anki toplam şut: <input type="number" min="0" style="width:70px"></label>
     </div>
     <div class="tablo-kutu"></div>`;
   al("analiz").after(bolum);
   const [ev, dep] = bolum.querySelectorAll("select");
-  const [dakika, golEv, golDep, korner] = bolum.querySelectorAll("input");
+  const [dakika, golEv, golDep, korner, sut] = bolum.querySelectorAll("input");
   const sonuc = bolum.querySelector(".tablo-kutu");
 
   const eskiSekme = sekmeAc;
@@ -1422,15 +1467,13 @@
     }
     const d = Math.min(Math.max(Number(dakika.value), 0), 95);
     const k = Math.max(Math.floor(Number(korner.value)), 0);
-    const model = modelKur(kornerli().slice().reverse());
-    const x = model.tahmin(ev.value, dep.value), once = x.ev + x.dep;
-
-    // oynanan sürede beklenenden çok/az korner olduysa kalan süre beklentisi de değişir
-    const oynanan = d / SURE;
-    const r = model.alfa > 0 ? 1 / model.alfa : Infinity;
-    const carpan = r === Infinity ? 1 : (r + k) / (r + once * oynanan);
-    const kalan = once * (1 - oynanan) * carpan;
-    const alfa = r === Infinity ? 0 : 1 / (r + k);
+    const t = canliTahmin(ev.value, dep.value, d, k, sut.value);
+    const { once, oynanan, kalan, alfa } = t;
+    const baskiNotu = t.normalSut === null
+      ? "Baskı hesaba katılmadı (şut sayısı girilmedi ya da maçın ilk 10 dakikası)."
+      : `Baskı: bu dakikada normalde ${t.normalSut.toFixed(1)} şut olur, şu an ${sut.value}. ` +
+        (t.baski > 1.03 ? "Tempo yüksek, tahmin artırıldı." : t.baski < 0.97 ? "Tempo düşük, tahmin azaltıldı." : "Tempo normal.") +
+        ` Baskısız tahmin ${(k + t.sade).toFixed(1)} olurdu.`;
 
     const satirlar = [7.5, 8.5, 9.5, 10.5, 11.5, 12.5].map(s => {
       const p = k > s ? 1 : ustIhtimali(kalan, s - k, alfa);
@@ -1443,15 +1486,21 @@
       " korner oldu. Belirgin ve tutarlı bir etki görülmediği için skor yüzdeleri değiştirmiyor.";
 
     sonuc.innerHTML =
-      `<p><b>${skorNotu}</b></p>
+      `<div style="margin:12px 0;padding:16px;border-radius:14px;background:#0b7a5a;color:#fff;text-align:center">
+         <div>Tahmini maç sonu korner sayısı</div>
+         <div style="font-size:48px;font-weight:bold">${Math.round(k + kalan)}</div>
+         <div>Şu an ${k} + kalan sürede yaklaşık ${kalan.toFixed(1)}</div>
+       </div>
+       <p><b>${baskiNotu}</b></p>
+       <p><b>${skorNotu}</b></p>
        <p>Maç öncesi beklenen: <b>${once.toFixed(2)}</b> korner.
        ${d}. dakikaya kadar normalde ${(once * oynanan).toFixed(1)} korner beklenirdi, olan ${k}.</p>
        <p>Güncel tahmin: kalan sürede <b>${kalan.toFixed(1)}</b>, maç sonunda <b>${(k + kalan).toFixed(1)}</b> korner.</p>
        <table><tr><th>Sınır</th><th>İhtimal</th></tr>${satirlar}</table>
-       <p>Kırmızı kart ve oyunun gidişatı hesaba katılmıyor. Bu canlı tahmin geçmiş maçlarda test edilmedi.</p>`;
+       <p>Kırmızı kart, sakatlık ve oyuncu değişikliği hesaba katılmıyor. Bu canlı tahmin geçmiş maçlarda test edilmedi.</p>`;
   }
 
-  [ev, dep, dakika, golEv, golDep, korner].forEach(e => e.addEventListener("input", hesapla));
+  [ev, dep, dakika, golEv, golDep, korner, sut].forEach(e => e.addEventListener("input", hesapla));
   btn.onclick = () => {
     sekmeAc("yok");
     bolum.hidden = false;
@@ -1474,7 +1523,7 @@
   const bolum = [...document.querySelectorAll("section")]
     .find(s => s.querySelector("h2")?.textContent === "Canlı Tahmin");
   const [ev, dep] = bolum.querySelectorAll("select");
-  const [dakika, golEv, golDep, korner] = bolum.querySelectorAll("input");
+  const [dakika, golEv, golDep, korner, sut] = bolum.querySelectorAll("input");
 
   const kutu = document.createElement("p");
   kutu.innerHTML = `<button>Canlı maçları getir</button> <select hidden></select> <span></span>`;
@@ -1495,11 +1544,20 @@
     const taraf = ad => e.competitions[0].competitors.find(c => c.homeAway === ad);
     const h = taraf("home"), a = taraf("away");
     const krn = c => (c.statistics || []).find(s => s.name === "wonCorners")?.displayValue;
+    const sutu = c => (c.statistics || []).find(s => s.name === "totalShots")?.displayValue;
     return {
+      sut: sutu(h) === undefined || sutu(a) === undefined ? null : Number(sutu(h)) + Number(sutu(a)),
       id: e.id, ev: h.team.displayName, dep: a.team.displayName, golEv: h.score, golDep: a.score,
       dakika: e.status.type.name === "STATUS_HALFTIME" ? 47 : parseInt(e.status.displayClock, 10) || 0,
       korner: krn(h) === undefined || krn(a) === undefined ? null : Number(krn(h)) + Number(krn(a))
     };
+  }
+
+  function tahminYazisi(m) {
+    const e = takimBul(m.ev), dp = takimBul(m.dep);
+    if (!e || !dp || m.korner === null) return "";
+    const t = canliTahmin(e, dp, m.dakika, m.korner, m.sut ?? "");
+    return ` | korner ${m.korner}, tahmin ${Math.round(m.korner + t.kalan)}`;
   }
 
   function doldur() {
@@ -1507,10 +1565,12 @@
     if (!m) return;
     ev.value = takimBul(m.ev); dep.value = takimBul(m.dep);
     dakika.value = Math.min(m.dakika, 95); golEv.value = m.golEv; golDep.value = m.golDep;
-    if (m.korner !== null) korner.value = m.korner;
+    korner.value = m.korner ?? "";
+    sut.value = m.sut ?? "";
     not.textContent = `Son güncelleme ${new Date().toLocaleTimeString("tr-TR")}.` +
       (ev.value && dep.value ? "" : " Takım adı eşleşmedi, takımları elle seç.") +
-      (m.korner === null ? " Korner verisi gelmedi, elle yaz." : "");
+      (m.korner === null ? " Korner verisi gelmedi, elle yaz." : "") +
+      (m.sut === null ? " Şut verisi gelmedi, istersen elle yaz." : "");
     dakika.dispatchEvent(new Event("input"));
   }
 
@@ -1521,7 +1581,7 @@
       const secili = secim.value;
       maclar_ = (await r.json()).events.filter(e => e.status.type.state === "in").map(oku);
       secim.replaceChildren(new Option("Maç seç", ""),
-        ...maclar_.map(m => new Option(`${m.ev} ${m.golEv}-${m.golDep} ${m.dep} (${m.dakika}')`, m.id)));
+        ...maclar_.map(m => new Option(`${m.ev} ${m.golEv}-${m.golDep} ${m.dep} (${m.dakika}')${tahminYazisi(m)}`, m.id)));
       secim.hidden = !maclar_.length;
       secim.value = maclar_.some(m => m.id === secili) ? secili : "";
       not.textContent = maclar_.length ? "" : "Bu ligde şu an oynanan maç yok.";
