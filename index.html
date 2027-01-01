@@ -1833,3 +1833,170 @@ function canliTahmin(ev, dep, dk, k, sut) {
   ac();
 })();
 </script>
+<script>
+// ---------- SERİLER ----------
+(function () {
+  const KOK = "https://raw.githubusercontent.com/oladeeayo/open-matchday/master/data/";
+  const LIGLER = [["Premier Lig", "ENG_1_premier%2Dleague"], ["La Liga", "ESP_1_la-liga"],
+    ["Serie A", "ITA_1_serie-a"], ["Bundesliga", "GER_1_bundesliga"], ["Süper Lig", "TUR_1_super-lig"]];
+  const EN_AZ = 5; // en kısa seri
+
+  const ters = t => t === "home" ? "away" : "home";
+  const sayi = (m, ad) => dolu(m[ad]) ? Number(m[ad]) : NaN;
+  const korner = (m, t) => sayi(m, t + "_corners");
+  const kart = (m, t) => sayi(m, t + "_yellow") + (Number(m[t + "_red"]) || 0);
+  const gol = (m, t) => sayi(m, "ft_" + t);
+
+  // [bölüm, cümle, koşul] (m: maç, t: takımın o maçtaki tarafı)
+  const KURALLAR = [
+    ["gol", "maçında 1,5 üstü gol oldu", (m, t) => gol(m, t) + gol(m, ters(t)) > 1.5],
+    ["yenilmez", "maçında yenilmedi", (m, t) => gol(m, t) >= gol(m, ters(t))],
+    ["kart", "maçında toplam 3,5 üstü kart çıktı", (m, t) => kart(m, t) + kart(m, ters(t)) > 3.5],
+    ["kart", "maçında 1,5 üstü kart gördü", (m, t) => kart(m, t) > 1.5],
+    ["korner", "maçında toplam 9,5 üstü korner oldu", (m, t) => korner(m, t) + korner(m, ters(t)) > 9.5],
+    ["korner", "maçında 4,5 üstü korner kazandı", (m, t) => korner(m, t) > 4.5],
+    ["korner", "maçında 4,5 üstü korner yedi", (m, t) => korner(m, ters(t)) > 4.5],
+    ["korner", "maçında daha çok korneri kullanan taraf oldu", (m, t) => korner(m, t) > korner(m, ters(t))],
+    ["ilkyari", "maçında ilk yarıda gol oldu", m => sayi(m, "ht_home") + sayi(m, "ht_away") > 0],
+    ["kotu", "maçında kazanamadı", (m, t) => gol(m, t) <= gol(m, ters(t))]
+  ];
+  const BOLUMLER = [["populer", "Popüler"], ["gol", "1,5 üstü gol"], ["yenilmez", "Yenilmez"],
+    ["kart", "Kartlar"], ["korner", "Kornerler"], ["ilkyari", "İlk Yarı Golü"], ["kotu", "Kötü Form"]];
+
+  const btn = document.createElement("button");
+  btn.textContent = "Seriler";
+  document.querySelector("nav").append(btn);
+  const bolum = document.createElement("section");
+  bolum.hidden = true;
+  bolum.innerHTML = `<h2>Güncel seriler (önümüzdeki 3 gün)</h2>
+    <p class="turler"></p><p class="gunler"></p><p class="not"></p>
+    <div class="tablo-kutu"><table></table></div>
+    <details hidden><summary></summary><div></div></details>`;
+  al("istatistik").before(bolum);
+  const turler = bolum.querySelector(".turler"), gunler = bolum.querySelector(".gunler");
+  const not_ = bolum.querySelector(".not"), tablo = bolum.querySelector("table");
+  const sepet = bolum.querySelector("details");
+  const secimler = new Set();
+  let seriler = null, secBolum = "korner", secGun = "";
+
+  const eskiSekme = sekmeAc;
+  sekmeAc = function (ad) {
+    eskiSekme(ad);
+    bolum.hidden = true;
+    btn.classList.remove("secili");
+  };
+
+  const bol = s => s.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(h => h.replace(/^"|"$/g, "").trim());
+  async function csv(klasor, dosya) {
+    const r = await fetch(KOK + klasor + "/" + dosya + "_2627.csv");
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const [ilk, ...satirlar] = (await r.text()).trim().split(/\r?\n/);
+    const b = bol(ilk);
+    return satirlar.map(s => { const h = bol(s); return Object.fromEntries(b.map((ad, i) => [ad, h[i]])); });
+  }
+
+  const gunYazi = d => d.toLocaleDateString("tr-TR", { weekday: "long", day: "2-digit", month: "long" });
+
+  // dosyadaki saatler Orta Avrupa saatidir
+  function zaman(tarih, saat) {
+    const utc = new Date(`${tarih}T${saat || "12:00"}:00Z`);
+    const ofs = new Intl.DateTimeFormat("en-US", { timeZone: "Europe/Paris", timeZoneName: "shortOffset" })
+      .formatToParts(utc).find(p => p.type === "timeZoneName").value;
+    return new Date(utc - (Number(ofs.replace("GMT", "")) || 1) * 3600000);
+  }
+
+  async function ligSerileri([lig, klasor]) {
+    const [sonuclar, fikstur] = await Promise.all([csv(klasor, "results"), csv(klasor, "fixtures")]);
+    sonuclar.sort((a, b) => b.date.localeCompare(a.date)); // yeniden eskiye
+    const simdi = new Date(), liste = [];
+
+    fikstur.forEach(f => {
+      const t = zaman(f.date, f.time);
+      if (t < simdi || t > +simdi + 3 * 86400000) return;
+
+      [["home", f.home, f.away], ["away", f.away, f.home]].forEach(([yer, takim, rakip]) => {
+        const hepsi = sonuclar.filter(m => m.home === takim || m.away === takim);
+        const sahada = sonuclar.filter(m => m[yer] === takim);
+
+        KURALLAR.forEach(([tur, cumle, kosul]) => {
+          const uzunluk = l => {
+            let n = 0;
+            while (n < l.length && kosul(l[n], l[n].home === takim ? "home" : "away")) n++;
+            return n;
+          };
+          const genel = uzunluk(hepsi), saha = uzunluk(sahada);
+          const n = Math.max(genel, saha);
+          if (n < EN_AZ) return;
+          const kapsam = saha > genel ? (yer === "home" ? "iç saha " : "deplasman ") : "";
+          liste.push({ lig, tur, takim, n, t, cumle, kapsam,
+            sonMac: (saha > genel ? sahada : hepsi)[0].date,
+            mac: (yer === "home" ? "Evinde: " : "Deplasmanda: ") + rakip });
+        });
+      });
+    });
+    return liste;
+  }
+
+  function ciz() {
+    let liste = seriler.filter(s => (secBolum === "populer" || s.tur === secBolum) &&
+      (!secGun || gunYazi(s.t) === secGun)).sort((a, b) => b.n - a.n || a.t - b.t);
+    if (secBolum === "populer") liste = liste.slice(0, 25);
+
+    tablo.innerHTML = liste.length
+      ? `<tr><th></th><th>Lig</th><th>İstatistik</th><th>Sonraki maç</th><th>Tarih</th></tr>`
+      : `<tr><td>Bu bölümde en az ${EN_AZ} maçlık seri yok.</td></tr>`;
+
+    liste.forEach(s => {
+      const anahtar_ = `${s.takim}: son ${s.n} ${s.kapsam}${s.cumle} (${s.mac}, ${gunYazi(s.t)})`;
+      const tr = tablo.insertRow();
+      tr.innerHTML = `<td><input type="checkbox"></td><td>${s.lig}</td>
+        <td><b>${s.takim}</b>, son <b style="font-size:18px">${s.n}</b> ${s.kapsam}${s.cumle}.<br>
+        <small>Verideki son maçı: ${s.sonMac}</small></td><td>${s.mac}</td>
+        <td>${gunYazi(s.t)} ${s.t.toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" })}</td>`;
+      const kutu = tr.querySelector("input");
+      kutu.checked = secimler.has(anahtar_);
+      kutu.onchange = () => {
+        kutu.checked ? secimler.add(anahtar_) : secimler.delete(anahtar_);
+        sepet.hidden = !secimler.size;
+        sepet.querySelector("summary").textContent = `Seçtiklerim (${secimler.size})`;
+        sepet.querySelector("div").innerHTML = [...secimler].map(x => `<p>${x}</p>`).join("");
+      };
+    });
+  }
+
+  function dugmeler(kutu, liste, secili, tikla) {
+    kutu.replaceChildren(...liste.map(([deger, ad]) => {
+      const b = document.createElement("button");
+      b.textContent = ad;
+      if (deger === secili) b.style.cssText = "background:#6a1b9a;color:#fff";
+      b.onclick = () => tikla(deger);
+      return b;
+    }));
+  }
+
+  function menuler() {
+    dugmeler(turler, BOLUMLER, secBolum, d => { secBolum = d; menuler(); });
+    const gunListe = [...new Set([...seriler].sort((a, b) => a.t - b.t).map(s => gunYazi(s.t)))];
+    dugmeler(gunler, [["", "Tüm"], ...gunListe.map(g => [g, g])], secGun, d => { secGun = d; menuler(); });
+    ciz();
+  }
+
+  async function yukle() {
+    not_.textContent = "Yükleniyor...";
+    const cevaplar = await Promise.allSettled(LIGLER.map(ligSerileri));
+    const eksik = LIGLER.filter((_, i) => cevaplar[i].status === "rejected").map(l => l[0]);
+    if (eksik.length === LIGLER.length) { not_.textContent = "Veri alınamadı, sekmeye tekrar bas."; return; }
+    seriler = cevaplar.flatMap(c => c.value || []);
+    not_.textContent = "Seriler bu sezonun lig maçlarından hesaplanır. Saatler bilgisayarının saatidir." +
+      (eksik.length ? ` Alınamadı: ${eksik.join(", ")}.` : "");
+    menuler();
+  }
+
+  btn.onclick = () => {
+    sekmeAc("yok");
+    bolum.hidden = false;
+    btn.classList.add("secili");
+    if (!seriler) yukle();
+  };
+})();
+</script>
