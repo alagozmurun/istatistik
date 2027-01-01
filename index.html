@@ -2000,3 +2000,127 @@ function canliTahmin(ev, dep, dk, k, sut) {
   };
 })();
 </script>
+<script>
+// ---------- HAKEMLER ----------
+(function () {
+  const DOSYALAR = ["E0.csv", "E1.csv", "E0_2526.csv", "E1_2526.csv"];
+  const LIG = { E0: "Premier Lig", E1: "Championship" };
+  let maclar_ = [];
+
+  const btn = document.createElement("button");
+  btn.textContent = "Hakemler";
+  document.querySelector("nav").append(btn);
+  const bolum = document.createElement("section");
+  bolum.hidden = true;
+  bolum.innerHTML = `<h2>Hakem İstatistikleri</h2>
+    <p><select></select></p><p class="not"></p>
+    <p><label>Dosya elle seç: <input type="file" accept=".csv" multiple></label></p>
+    <div class="tablo-kutu liste"></div><div class="tablo-kutu detay"></div>`;
+  al("analiz").after(bolum);
+  const secim = bolum.querySelector("select"), not_ = bolum.querySelector(".not");
+  const liste = bolum.querySelector(".liste"), detay = bolum.querySelector(".detay");
+  const dosya = bolum.querySelector("input");
+
+  const eskiSekme = sekmeAc;
+  sekmeAc = function (ad) {
+    eskiSekme(ad);
+    bolum.hidden = true;
+    btn.classList.remove("secili");
+  };
+
+  function oku(metin) {
+    const [ilk, ...satirlar] = metin.replace(/^\uFEFF/, "").trim().split(/\r?\n/);
+    const b = ilk.split(",");
+    return satirlar.map(s => {
+      const h = s.split(",");
+      const m = Object.fromEntries(b.map((ad, i) => [ad, h[i]]));
+      const [gun, ay, yil] = String(m.Date).split("/").map(Number);
+      const tamYil = yil < 100 ? 2000 + yil : yil;
+      const ilkYil = ay >= 7 ? tamYil : tamYil - 1;
+      return { lig: LIG[m.Div] || m.Div, sezon: `${ilkYil}/${ilkYil + 1}`,
+        sira: tamYil * 10000 + ay * 100 + gun, tarih: m.Date, hakem: (m.Referee || "").trim(),
+        ev: m.HomeTeam, dep: m.AwayTeam, skor: `${m.FTHG}-${m.FTAG}`,
+        sari: topla(m.HY, m.AY), kirmizi: topla(m.HR, m.AR),
+        faul: dolu(m.HF) && dolu(m.AF) ? Number(m.HF) + Number(m.AF) : null,
+        tam: dolu(m.HY) && dolu(m.AY) };
+    }).filter(m => m.hakem && m.tam);
+  }
+
+  function ozet(l) {
+    const ort = f => ortalama(l.map(f)).toFixed(1);
+    const faullu = l.filter(m => m.faul !== null);
+    return [l.length, ort(m => m.sari * 10 + m.kirmizi * 25), ort(m => m.sari + m.kirmizi),
+      ort(m => m.sari), ort(m => m.kirmizi),
+      faullu.length ? ortalama(faullu.map(m => m.faul)).toFixed(1) : "-",
+      "%" + Math.round(l.filter(m => m.sari + m.kirmizi > 3.5).length / l.length * 100)];
+  }
+  const BASLIK = ["Maç", "Rezervasyon puanı", "Kart", "Sarı", "Kırmızı", "Faul", "3,5 üst kart"];
+  const satir = (d, tur = "td") => `<tr>${d.map(x => `<${tur}>${x}</${tur}>`).join("")}</tr>`;
+  const grupla = (l, f) => l.reduce((g, m) => ((g[f(m)] ||= []).push(m), g), {});
+
+  function detayGoster(ad) {
+    const onun = maclar_.filter(m => m.hakem === ad).sort((a, b) => b.sira - a.sira);
+    detay.innerHTML = `<h3>${ad}: sezon istatistikleri</h3><table>` +
+      satir(["Lig", "Sezon", ...BASLIK], "th") +
+      Object.values(grupla(onun, m => m.sezon + m.lig))
+        .map(l => satir([l[0].lig, l[0].sezon, ...ozet(l)])).join("") +
+      `</table><h3>Önceki maçlar</h3><table>` +
+      satir(["Tarih", "Lig", "Maç", "Skor", "Sarı", "Kırmızı", "Faul"], "th") +
+      onun.map(m => satir([m.tarih, m.lig, `${m.ev} - ${m.dep}`, m.skor, m.sari, m.kirmizi, m.faul ?? "-"])).join("") +
+      `</table>`;
+    detay.scrollIntoView();
+  }
+
+  function ciz() {
+    const l = maclar_.filter(m => m.lig + " " + m.sezon === secim.value);
+    const gruplar = Object.entries(grupla(l, m => m.hakem)).sort((a, b) => b[1].length - a[1].length);
+    liste.innerHTML = gruplar.length ? "<table>" + satir(["Hakem", ...BASLIK], "th") +
+      gruplar.map(([ad, x]) => satir([`<button data-hakem="${ad}">${ad}</button>`, ...ozet(x)])).join("") +
+      "</table>" : "";
+    liste.querySelectorAll("button").forEach(b => b.onclick = () => detayGoster(b.dataset.hakem));
+    detay.innerHTML = "";
+  }
+
+  // Kart Analizi bölümüne hakem listesi ekler
+  const hakemKutusu = [...document.querySelectorAll("label")]
+    .find(x => x.textContent.includes("Hakemin maç başı"))?.querySelector("input");
+  const hizli = document.createElement("select");
+  if (hakemKutusu) {
+    hakemKutusu.closest("p").before(hizli);
+    hizli.onchange = () => {
+      hakemKutusu.value = hizli.value;
+      hakemKutusu.dispatchEvent(new Event("input"));
+    };
+    ["takim1", "takim2"].forEach(id => al(id).addEventListener("change", () => hizli.value = ""));
+  }
+
+  function yerlestir(yeni) {
+    maclar_ = yeni;
+    const secenekler = [...new Set([...maclar_].sort((a, b) => b.sira - a.sira)
+      .map(m => m.lig + " " + m.sezon))].sort((a, b) =>
+      b.slice(-9).localeCompare(a.slice(-9)) || b.localeCompare(a));
+    secim.replaceChildren(...secenekler.map(s => new Option(s, s)));
+    hizli.replaceChildren(new Option("Hakem seç", ""), ...Object.entries(grupla(maclar_, m => m.hakem))
+      .sort().map(([ad, l]) => new Option(`${ad} (${l.length} maç)`, ozet(l)[2])));
+    not_.textContent = maclar_.length
+      ? "Rezervasyon puanı: sarı 10, kırmızı 25. Penaltı verisi bu dosyalarda yok."
+      : "Dosya bulunamadı. E0.csv dosyasını yükle ya da aşağıdan seç.";
+    ciz();
+  }
+
+  secim.onchange = ciz;
+  dosya.onchange = async () => {
+    const metinler = await Promise.all([...dosya.files].map(f => f.text()));
+    yerlestir(metinler.flatMap(oku));
+  };
+  btn.onclick = () => {
+    sekmeAc("yok");
+    bolum.hidden = false;
+    btn.classList.add("secili");
+  };
+
+  Promise.all(DOSYALAR.map(ad => fetch("./" + ad + "?t=" + Date.now())
+    .then(r => r.ok ? r.text() : "").then(t => t ? oku(t) : []).catch(() => [])))
+    .then(d => yerlestir(d.flat()));
+})();
+</script>
